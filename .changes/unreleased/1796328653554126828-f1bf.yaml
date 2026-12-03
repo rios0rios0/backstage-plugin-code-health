@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed two detail page tests that read the Averages card against a 92-day fleet and team, and so passed or failed by the calendar rather than by the code: both pages open on the last three months ending at `new Date()`, which they read themselves, and the suite expected `100% above` against the real clock, which is wrong whenever the three months before today add up to anything but 92 days'
+time: '2026-12-03T20:10:53.553947591Z'
