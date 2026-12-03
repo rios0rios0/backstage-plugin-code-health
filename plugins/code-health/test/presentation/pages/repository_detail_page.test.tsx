@@ -25,6 +25,45 @@ import {
   StubTrendService,
 } from "../../doubles/stub_trend_service";
 
+/**
+ * A fixed September instant, the one `trend_range.test.ts` and
+ * `ingestion_reset_button.test.tsx` use and for the same reason: the page opens
+ * on the last three months ending at `new Date()`, which it reads itself and no
+ * test can inject, and the Averages card divides every total by the days that
+ * window spans. The fleet's rates below are built for a 92-day window, so on
+ * the real clock the comparison held only while the three months before today
+ * added up to 92 days: green in November, red on the third of December at
+ * "102% above the fleet", for no reason connected to the code. From the ninth
+ * of September the window opens on the ninth of June, and 30 + 31 + 31 is 92.
+ *
+ * Only `Date` is faked. The timers stay real, because React Testing Library's
+ * `findBy`/`waitFor` are driven by them and a fake one makes them hang.
+ */
+const FROZEN_NOW = new Date(2026, 8, 9, 12, 0, 0, 0);
+
+beforeAll(() => {
+  jest.useFakeTimers({
+    now: FROZEN_NOW,
+    doNotFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "setImmediate",
+      "clearImmediate",
+      "nextTick",
+      "queueMicrotask",
+      "performance",
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+    ],
+  });
+});
+
+afterAll(() => {
+  jest.useRealTimers();
+});
+
 const coverageResult = (): UseCoverageResult => ({
   coverage: aCoverageInfo(),
   isLoading: false,
