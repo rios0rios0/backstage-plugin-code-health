@@ -13,6 +13,20 @@ nothing.
 
 ## [Unreleased]
 
+## [7.0.0] - 2026-12-04
+
+### Changed
+
+- **BREAKING CHANGE:** changed the three packages to Backstage `1.57.4`, so an app must now run Backstage `1.57` or later: `@backstage/frontend-plugin-api` from `^0.17.3` to `^1.0.0`, `@backstage/core-compat-api` from `^0.5.13` to `^0.6.0`, `@backstage/plugin-catalog-node` from `^2.2.3` to `^3.0.0`, `@backstage/backend-plugin-api` from `^1.9.3` to `^1.12.0`, and every other `@backstage/*` dependency to the version that release ships, recorded in a new `backstage.json`. On the old ranges an app on Backstage `1.57` installed a second, older copy of the framework under this plugin -- `frontend-plugin-api`, `core-compat-api`, `plugin-catalog-react`, `plugin-app-react`, `filter-predicates` and `ui` under the frontend, `plugin-catalog-node` under the backend -- the same latent break the `0.17.3` move closed, because extension data refs and React contexts do not reliably cross copy boundaries. Nothing in the plugins used an API the release removed; the one test that read the plugin id through `FrontendPlugin.id`, which `1.0` drops from the public type in favour of `pluginId`, now reads `pluginId`. The `ws` resolution was re-keyed from `8.21.0` to `8.21.3`, the exact version `@module-federation/dts-plugin` pins since the move, so that copy still resolves to the patched `8.23.0` rather than reopening `GHSA-37g9-w4hg-h9qr`
+
+### Fixed
+
+- fixed two detail page tests that read the Averages card against a 92-day fleet and team, and so passed or failed by the calendar rather than by the code: both pages open on the last three months ending at `new Date()`, which they read themselves, and the suite expected `100% above` against the real clock, which is wrong whenever the three months before today add up to anything but 92 days
+
+### Security
+
+- raised ws, webpack-dev-middleware, websocket-driver and tar to their first patched releases for 8 high and critical yarn-audit findings; suppressed cross-spawn GHSA-ghv9-86vm-4v8m and websocket-driver GHSA-j7r2-xppq-m353 for the days their fixes need to clear npmMinimalAgeGate, and the 18 tar advisories fixed only in tar 8, whose rewritten parser the Backstage packages cannot run on
+
 ## [6.1.0] - 2026-11-16
 
 ### Added
