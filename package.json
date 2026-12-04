@@ -60,12 +60,12 @@
     "webpack-dev-middleware@npm:^7.4.2": "^7.4.6",
     "websocket-driver@npm:>=0.5.1": "^0.8.1",
     "websocket-driver@npm:^0.7.4": "^0.8.1",
-    "ws@npm:8.21.0": "^8.23.0",
+    "ws@npm:8.21.3": "^8.23.0",
     "ws@npm:^8.18.0": "^8.23.0"
   },
   "devDependencies": {
-    "@backstage/cli": "^0.36.4",
-    "@backstage/cli-defaults": "^0.1.4",
+    "@backstage/cli": "^0.36.8",
+    "@backstage/cli-defaults": "^0.1.8",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.1.2",
     "jest": "^30.4.2",
