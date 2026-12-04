@@ -49,7 +49,7 @@
     "postpack": "backstage-cli package postpack"
   },
   "devDependencies": {
-    "@backstage/cli": "^0.36.4",
+    "@backstage/cli": "^0.36.8",
     "jest": "^30.4.2"
   },
   "//jest": "`roots` adds the sibling `test/` directory, because `backstage-cli` roots Jest at `<package>/src`. Everything in this package is either a type (erased at runtime, so invisible to coverage) or a pure function with tests, so nothing is excluded.",

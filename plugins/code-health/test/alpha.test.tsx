@@ -19,7 +19,7 @@ import codeHealthFrontendPlugin, {
 describe("alpha entry point", () => {
   it("should declare the plugin under the same id as the legacy entry point", () => {
     // given / when
-    const id = codeHealthFrontendPlugin.id;
+    const id = codeHealthFrontendPlugin.pluginId;
 
     // then
     expect(id).toBe("code-health");
