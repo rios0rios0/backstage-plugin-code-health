@@ -58,8 +58,8 @@
     "launch-editor@npm:^2.14.1": "^2.14.2",
     "launch-editor@npm:^2.6.1": "^2.14.2",
     "webpack-dev-middleware@npm:^7.4.2": "^7.4.6",
-    "websocket-driver@npm:>=0.5.1": "^0.8.1",
-    "websocket-driver@npm:^0.7.4": "^0.8.1",
+    "websocket-driver@npm:>=0.5.1": "^0.8.2",
+    "websocket-driver@npm:^0.7.4": "^0.8.2",
     "ws@npm:8.21.3": "^8.23.0",
     "ws@npm:^8.18.0": "^8.23.0"
   },
