@@ -1,3 +1,0 @@
-kind: 'Security'
-body: 'raised ws, webpack-dev-middleware, websocket-driver and tar to their first patched releases for 8 high and critical yarn-audit findings; suppressed cross-spawn GHSA-ghv9-86vm-4v8m and websocket-driver GHSA-j7r2-xppq-m353 for the days their fixes need to clear npmMinimalAgeGate, and the 18 tar advisories fixed only in tar 8, whose rewritten parser the Backstage packages cannot run on'
-time: '2026-12-03T20:10:54.568179443Z'
