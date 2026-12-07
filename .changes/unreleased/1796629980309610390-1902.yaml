@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'refreshed `AGENTS.md` and `.github/copilot-instructions.md`: counted the scoring ref among the frontend''s ten data refs, dropped the claim that the `4.0.0` lockfile was still unrepaired, listed the `GET /repositories/:id/timeseries` route, and named the four tables `loadPersonDirectory` reads; updated the shared ignore rules of `rios0rios0/pipelines` in `.gitignore`'
+time: '2026-12-07T07:53:00.30951456Z'

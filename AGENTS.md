@@ -110,7 +110,7 @@ Hexagonal: `domain/` holds entities, commands and ports; `infrastructure/` holds
 | File | Purpose |
 |---|---|
 | `src/plugin.ts` / `src/alpha.tsx` | Legacy and declarative entry points |
-| `src/main/apis.ts` / `src/main/api_refs.ts` | `createApiFactory` wiring; one stateless client behind nine data refs (repositories, contributors, coverage, time series, integrations, identities, trends, ownership, administration), plus a separate config ref |
+| `src/main/apis.ts` / `src/main/api_refs.ts` | `createApiFactory` wiring; one stateless client behind ten data refs (repositories, contributors, coverage, time series, integrations, identities, trends, ownership, administration, scoring), plus a separate config ref |
 | `src/presentation/hooks/use_identities.ts` | The Identities screen's read and its four writes, each of which reloads the listing rather than patching a row |
 | `src/presentation/hooks/use_directory_search.ts` | The link picker's search: asked once the typing pauses, for two characters or more, with a stale reply never landing on a later query |
 | `src/presentation/components/identity_link_cell.tsx` | The likely-match chips and the searching picker behind them; the Link button enables only for a picked user or text that parses as a reference |
@@ -881,9 +881,8 @@ YN0028: The lockfile would have been modified by this install, which is explicit
 ```
 
 The whole gate goes red, and so would `delivery-publish` after a merge — the release is blocked, not
-merely noisy. `2.3.0`, `3.0.0` and `4.0.0` each hit it: `3.0.0` was repaired by a follow-up
-commit on the bump branch (`96149eb`); `4.0.0` is **#99, still open**, with the stale `yarn.lock`
-not yet regenerated. This change only stops the next occurrence — #99 is outstanding work.
+merely noisy. `2.3.0`, `3.0.0` and `4.0.0` each hit it before the refresh below was in place;
+`3.0.0`, for one, was repaired by a follow-up commit on the bump branch (`96149eb`).
 
 **The fix is `refresh: true` under `languages.typescript` in this repository's `.autobump.yaml`**,
 which regenerates `yarn.lock` inside the bump commit:

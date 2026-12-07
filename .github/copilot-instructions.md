@@ -80,7 +80,7 @@ PUT  /identities/links            DELETE /identities/links/:source/:key
 PUT  /identities/exclusions       DELETE /identities/exclusions/:source/:key
 GET  /contributors/:key/trend     GET /contributors/:key/repositories
 PUT  /contributors/:key/role      (an administrator: what the person is scored as)
-GET  /repositories/:id/trend
+GET  /repositories/:id/trend      GET /repositories/:id/timeseries
 GET  /productivity/weights        PUT /productivity/weights/:role   DELETE /productivity/weights/:role
 GET  /access                      POST /ingestion/reset        POST /refresh
 ```
@@ -228,9 +228,9 @@ GET  /access                      POST /ingestion/reset        POST /refresh
   and `PersonDirectory.roleOf` resolves an account-keyed subject through the link table
   (`accountOfPersonKey` splits on the first colon only), newest `assignedAt` wins, default
   `engineer`. So a role given before a link follows the account onto the linked row, and a role
-  given to a person reaches every account of theirs. `loadPersonDirectory` reads four tables now;
-  a directory built without the roles scores every lead as an engineer on one screen and not the
-  next. `zeroContributorSummary` copies the role, so a quiet bucket keeps it.
+  given to a person reaches every account of theirs. `loadPersonDirectory` reads four tables —
+  links, identities, exclusions and roles — and a directory built without the roles scores every
+  lead as an engineer on one screen and not the next. `zeroContributorSummary` copies the role, so a quiet bucket keeps it.
 - **A role's weights are stored whole or not at all.** `code_health_productivity_weights` holds one
   JSON payload per role, validated by `parseProductivityWeights` on the way in (every component,
   finite, ≥ 0, at least one > 0) and again on the way out (a row that fails to parse is skipped, so
