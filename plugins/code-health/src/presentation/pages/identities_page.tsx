@@ -7,14 +7,8 @@ import Switch from "@material-ui/core/Switch";
 import TextField from "@material-ui/core/TextField";
 import Typography from "@material-ui/core/Typography";
 import { makeStyles } from "@material-ui/core/styles";
-import type { ColumnDef, ColumnFiltersState, SortingState } from "@tanstack/react-table";
-import {
-  getCoreRowModel,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-  useReactTable,
-} from "@tanstack/react-table";
+import type { ColumnFiltersState, SortingState } from "@tanstack/react-table";
+import { useTable } from "@tanstack/react-table";
 import type {
   DirectoryUser,
   ExclusionReason,
@@ -30,7 +24,13 @@ import {
 } from "@rios0rios0/backstage-plugin-code-health-common";
 import { useCallback, useMemo, useState } from "react";
 import type { IdentityService } from "../../domain/services/dashboard_service";
-import { DataTable, DEFAULT_PAGE_SIZE, PaginationControls } from "../components/data_table";
+import type { DataTableColumn } from "../components/data_table";
+import {
+  DataTable,
+  dataTableFeatures,
+  DEFAULT_PAGE_SIZE,
+  PaginationControls,
+} from "../components/data_table";
 import { IdentityExclusionCell } from "../components/identity_exclusion_cell";
 import { IdentityLinkCell } from "../components/identity_link_cell";
 import { useIdentities } from "../hooks/use_identities";
@@ -149,7 +149,7 @@ interface RowActions {
  * a column that reached for those through a context would hide the dependency
  * the table actually has.
  */
-const columnsFor = (actions: RowActions): ColumnDef<IdentityRow>[] => [
+const columnsFor = (actions: RowActions): DataTableColumn<IdentityRow>[] => [
   {
     id: "account",
     accessorFn: accountTextOf,
@@ -292,18 +292,15 @@ export const IdentitiesPage = ({
     [isLoading, searchUsers, link, unlink, exclude, include],
   );
 
-  const table = useReactTable({
+  const table = useTable({
+    features: dataTableFeatures,
     data: identities,
     columns,
     state: { sorting, columnFilters },
     onSortingChange: setSorting,
     onColumnFiltersChange: setColumnFilters,
     getRowId: rowIdOf,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    initialState: { pagination: { pageSize: DEFAULT_PAGE_SIZE } },
+    initialState: { pagination: { pageIndex: 0, pageSize: DEFAULT_PAGE_SIZE } },
   });
 
   const sources = filterableSources(capabilities);

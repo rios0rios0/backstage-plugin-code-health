@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'recorded in `AGENTS.md` what React `19` and Express `5` are waiting for: Backstage leaving Material UI v4, and a Backstage backend whose service types are not those of Express `4`'
+time: '2026-12-23T20:08:18.935097419Z'

@@ -93,6 +93,9 @@ GET  /access                      POST /ingestion/reset        POST /refresh
   entry to `REPOSITORY_AUDITS` rather than a branch anywhere else — the dispatch is a lookup by id.
   The chips intersect, like every other filter on the table, and they change the table's `data`
   rather than TanStack's filter state, which is why the page index is reset by hand.
+- **`dataTableFeatures` registers two sort functions that no column names.** A column that sets no
+  `sortFn` looks `alphanumeric` and `text` up there by name, and without them the table falls back to
+  comparing character codes instead of failing: `repo-10` sorts before `repo-2`.
 - **A missing `complianceStatus` is never a failing one.** `pipelineExists === false` is a
   measurement; `complianceStatus === null` is the absence of one, and a repository no snapshot has
   reached has an unknown pipeline rather than a missing one. That is what the `unmeasured` audit is
@@ -297,9 +300,9 @@ GET  /access                      POST /ingestion/reset        POST /refresh
 - **Only a row with a `vcs` identity is measured for commits, pull requests and reviews.**
   `meanRate` skips null, not zero, and those fields cannot be null, so a Jira-only person used to
   drag the commit mean down. `measuredByVersionControl` gates both the fleet reference and the score.
-- **`.github/workflows/default.yaml` passes `install_run_scripts: true`.** The shared workflow
-  installs with `--mode=skip-build`, and `better-sqlite3` is a native addon the store tests need.
-  Removing the flag fails every `KnexCodeHealthStore` test with "Could not locate the bindings file".
+- **The quality gate runs no dependency's build script.** The shared workflow installs with
+  `--mode=skip-build`, and the store tests need no build: `better-sqlite3` 13 ships its native binary
+  in the package. "Could not locate the bindings file" means a dependency needs its script again.
 
 ## Conventions
 

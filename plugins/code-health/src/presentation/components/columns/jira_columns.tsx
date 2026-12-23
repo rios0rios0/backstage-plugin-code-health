@@ -17,7 +17,7 @@ import {
   interactionsAreComplete,
   meanHours,
 } from "@rios0rios0/backstage-plugin-code-health-common";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { DataTableColumn } from "../data_table";
 import { EmptyCell } from "../empty_cell";
 
 /**
@@ -156,7 +156,7 @@ const ReopenedCell = ({ count }: { count: number }) => {
   );
 };
 
-export const jiraContributorColumns = (): ColumnDef<ContributorSummary>[] => [
+export const jiraContributorColumns = (): DataTableColumn<ContributorSummary>[] => [
   {
     id: "jiraResolved",
     accessorFn: (row) => row.jiraMetrics?.issuesResolved ?? null,
@@ -250,7 +250,7 @@ const OPEN_HELP =
 const TICKETS_HELP =
   "Tickets this project closed inside the window, and how many it took on. Several repositories can name one Jira project, and they then show the same figures — the project is measured once and the answer is shared, rather than each repository asking again.";
 
-export const jiraRepositoryColumns = (): ColumnDef<RepositorySummary>[] => [
+export const jiraRepositoryColumns = (): DataTableColumn<RepositorySummary>[] => [
   {
     id: "jiraTickets",
     accessorFn: (row) => row.jiraMetrics?.issuesResolved ?? null,

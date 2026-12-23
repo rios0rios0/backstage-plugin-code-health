@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'changed the frontend''s test matchers to `@testing-library/jest-dom` `8`, whose one breaking change drops support for Vitest below `5`, which this repository does not use; it is a development dependency, so nothing published changes'
+time: '2026-12-23T19:33:56.447344341Z'

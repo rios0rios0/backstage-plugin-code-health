@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed how a table of ten rows or fewer sorts text: it compared character codes where a longer table compares words, so `repo-10` came before `repo-2`, `v1.10.0` before `v1.9.0` and every capital before every lowercase letter. The first click on a text column whose top row is empty, such as Language, now also sorts from A to Z, as it does on every other text column, instead of from Z to A'
+time: '2026-12-23T19:50:26.359457886Z'

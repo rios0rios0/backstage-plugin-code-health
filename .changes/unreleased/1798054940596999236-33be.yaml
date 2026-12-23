@@ -1,0 +1,3 @@
+kind: 'Security'
+body: 'raised the `zod` range of the backend from `^4.4.3` to `^4.6.7`, so an app that installs it no longer resolves a release before `4.6.6`, the first one patched for GHSA-mrhx-c7xc-m3w5, and moved `react-router-dom`, which only the tests use, from `7.18.2` to `7.18.8`, past GHSA-x8j4-g9rr-8j87, GHSA-2rq8-3rm6-2w8f and GHSA-qhgm-jj2j-75wj'
+time: '2026-12-23T19:42:20.596851367Z'

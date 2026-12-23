@@ -9,18 +9,8 @@ import { makeStyles } from "@material-ui/core/styles";
 import HelpOutlineIcon from "@material-ui/icons/HelpOutline";
 import OpenInNewIcon from "@material-ui/icons/OpenInNew";
 import PersonOutlineIcon from "@material-ui/icons/PersonOutline";
-import type {
-  ColumnDef,
-  ColumnFiltersState,
-  SortingState,
-} from "@tanstack/react-table";
-import {
-  getCoreRowModel,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-  useReactTable,
-} from "@tanstack/react-table";
+import type { ColumnFiltersState, SortingState } from "@tanstack/react-table";
+import { useTable } from "@tanstack/react-table";
 import type {
   ContributorRole,
   ContributorSummary,
@@ -60,7 +50,13 @@ import {
   wakaTimeContributorColumns,
 } from "./columns/wakatime_columns";
 import { ContributorRoleCell } from "./contributor_role_cell";
-import { DataTable, DEFAULT_PAGE_SIZE, PaginationControls } from "./data_table";
+import type { DataTableColumn } from "./data_table";
+import {
+  DataTable,
+  dataTableFeatures,
+  DEFAULT_PAGE_SIZE,
+  PaginationControls,
+} from "./data_table";
 import { CoverageCell } from "./coverage_cell";
 import { EmptyCell } from "./empty_cell";
 
@@ -456,7 +452,7 @@ const productivityColumn = (
   reference: FleetReference,
   capabilities: IntegrationCapabilities,
   weights: ProductivityWeightsByRole,
-): ColumnDef<ContributorSummary> => {
+): DataTableColumn<ContributorSummary> => {
   const scores = new WeakMap<ContributorSummary, ProductivityScore>();
   const scoreOf = (row: ContributorSummary): ProductivityScore => {
     const known = scores.get(row);
@@ -493,7 +489,7 @@ interface RoleActions {
  * Sorted and filtered on the label the chip shows, from the same list the
  * select offers, so "Lead" in the filter and "Lead" in the cell are one word.
  */
-const roleColumn = (actions: RoleActions): ColumnDef<ContributorSummary> => ({
+const roleColumn = (actions: RoleActions): DataTableColumn<ContributorSummary> => ({
   id: "role",
   accessorFn: (row) => CONTRIBUTOR_ROLE_LABELS[row.role],
   header: () => <HeaderWithHelp label="Role" help={ROLE_HELP} />,
@@ -512,7 +508,7 @@ const roleColumn = (actions: RoleActions): ColumnDef<ContributorSummary> => ({
   },
 });
 
-const columns: ColumnDef<ContributorSummary>[] = [
+const columns: DataTableColumn<ContributorSummary>[] = [
   {
     accessorKey: "displayName",
     header: "Contributor",
@@ -731,17 +727,14 @@ export const ContributorsTable = ({
     [reference, gates, weights, canAssignRoles, isAssigningRole, onAssignRole, showAiColumns],
   );
 
-  const table = useReactTable({
+  const table = useTable({
+    features: dataTableFeatures,
     data: contributors,
     columns: allColumns,
     state: { sorting, columnFilters },
     onSortingChange: setSorting,
     onColumnFiltersChange: setColumnFilters,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    initialState: { pagination: { pageSize: DEFAULT_PAGE_SIZE } },
+    initialState: { pagination: { pageIndex: 0, pageSize: DEFAULT_PAGE_SIZE } },
   });
 
   if (!isLoading && contributors.length === 0) {

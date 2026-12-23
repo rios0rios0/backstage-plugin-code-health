@@ -5,12 +5,14 @@ import type {
   RepositorySummary,
 } from "@rios0rios0/backstage-plugin-code-health-common";
 import { render, screen } from "@testing-library/react";
-import type { ColumnDef } from "@tanstack/react-table";
-import { flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
+import type { RowData } from "@tanstack/react-table";
+import { flexRender, useTable } from "@tanstack/react-table";
 import {
   confluenceContributorColumns,
   confluenceRepositoryColumns,
 } from "../../../../src/presentation/components/columns/confluence_columns";
+import type { DataTableColumn } from "../../../../src/presentation/components/data_table";
+import { dataTableFeatures } from "../../../../src/presentation/components/data_table";
 import { ContributorBuilder } from "../../../builders/contributor_builder";
 import { RepositoryBuilder } from "../../../builders/repository_builder";
 
@@ -81,14 +83,14 @@ const aRepository = (metrics: ConfluenceSpaceMetrics | null): RepositorySummary 
  * cells are mounted as React elements and anything they do with hooks or
  * context behaves as it will in the table.
  */
-const Harness = <TRow,>({
+const Harness = <TRow extends RowData>({
   columns,
   data,
 }: {
-  columns: ColumnDef<TRow>[];
+  columns: DataTableColumn<TRow>[];
   data: TRow[];
 }) => {
-  const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel() });
+  const table = useTable({ features: dataTableFeatures, data, columns });
 
   return (
     <table>
@@ -106,7 +108,7 @@ const Harness = <TRow,>({
       <tbody>
         {table.getRowModel().rows.map((row) => (
           <tr key={row.id}>
-            {row.getVisibleCells().map((cell) => (
+            {row.getAllCells().map((cell) => (
               // `data-value` is what forces the column's `accessorFn` to run:
               // the cells read `row.original` directly, so nothing else in a
               // render would ever exercise the value the table sorts on.

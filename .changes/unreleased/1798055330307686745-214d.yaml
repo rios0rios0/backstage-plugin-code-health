@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'stopped running the build scripts of dependencies in the CI quality gate, by dropping `install_run_scripts` from the workflow: only `better-sqlite3` needed it, and version `13`, which Backstage `1.58` brings, ships its native binary inside the package'
+time: '2026-12-23T19:48:50.307564558Z'

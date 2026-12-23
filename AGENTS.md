@@ -114,7 +114,7 @@ Hexagonal: `domain/` holds entities, commands and ports; `infrastructure/` holds
 | `src/presentation/hooks/use_identities.ts` | The Identities screen's read and its four writes, each of which reloads the listing rather than patching a row |
 | `src/presentation/hooks/use_directory_search.ts` | The link picker's search: asked once the typing pauses, for two characters or more, with a stale reply never landing on a later query |
 | `src/presentation/components/identity_link_cell.tsx` | The likely-match chips and the searching picker behind them; the Link button enables only for a picked user or text that parses as a reference |
-| `src/presentation/components/data_table.tsx` | The one table every listing renders through: sorting, a filter row whose selects can carry a label distinct from the value they filter on, and `PaginationControls` with the page size every table shares |
+| `src/presentation/components/data_table.tsx` | The one table every listing renders through: sorting, a filter row whose selects can carry a label distinct from the value they filter on, `PaginationControls` with the page size every table shares, and `dataTableFeatures`, which is what TanStack Table lets any of them do |
 | `src/domain/entities/repository_audit.ts` | The gaps a column filter cannot express — absence, negation, either-of-two — as predicates dispatched by id, with their counts |
 | `src/presentation/components/repository_audit_filters.tsx` | The chip row above the repositories table, each chip carrying how many repositories it matches |
 | `src/infrastructure/http/code_health_backend_client.ts` | The only thing the browser talks to |
@@ -393,7 +393,7 @@ The wire contract, and the pure functions both sides have to agree on.
 - **The chips intersect, and they reset the page by hand.** Every other filter on the table narrows,
   so a set of chips that widened would make the two kinds of control disagree about what picking
   more of them does — and each chip carries its own count, so the populations are legible one at a
-  time without a union. They filter the `data` handed to `useReactTable` rather than going through
+  time without a union. They filter the `data` handed to `useTable` rather than going through
   TanStack's own column filter state, which means nothing resets the page index for them: a reader
   on page three who ticks an audit matching four repositories would be left looking at an empty
   table under "3 / 1". `resetPage` is called from the toggle and from the clear.
@@ -461,6 +461,12 @@ The wire contract, and the pure functions both sides have to agree on.
   ask for a shorter page. The sizes are one list, `PAGE_SIZE_OPTIONS`, so a size picked on one table
   is on offer on the next; the card opens on ten rather than twenty-five because it shares its page
   with a dozen charts.
+- **`dataTableFeatures` registers two sort functions that no column names, and both are needed.**
+  TanStack Table 9 does only what a table registers, and a column that sets no `sortFn` sorts on
+  `"auto"`, which looks `alphanumeric` and `text` up in that registry. Leave them out and nothing
+  fails: the comparison falls back to character codes, so `repo-10` sorts before `repo-2` and every
+  capital before every lowercase letter. The compiler checks only the functions a column names, so
+  `data_table.test.tsx` is what holds these two in place.
 - **The link picker searches the directory; it never enumerates it into the browser.** The field on
   an unlinked Identities row is an Autocomplete over the row's likely matches plus whatever
   `GET /v1/identities/users?q=` returns for the text typed, asked through `useDirectorySearch` only
@@ -742,15 +748,30 @@ The wire contract, and the pure functions both sides have to agree on.
   alone, and each carries its own empty and not-measured wording — the Jira notice in particular is
   written three times rather than once, because a reader on the Contributors tab should not have to
   open Insights to learn that no entity carries a `jira/project-key` annotation.
+- **A Backstage bump leaves the `@backstage/*` ranges under `dependencies` where they are.**
+  `backstage.json`, the lockfile and the dev dependencies follow the newest release. A runtime range
+  is a floor, and it moves only when it cannot reach that release or when the code needs something
+  only the new release has. A raised floor makes an app on the previous release install a second copy
+  of the framework under the plugin, and extension data refs and React contexts do not reliably cross
+  copies, so raising one is a breaking change — which the move to `1.57` was, because the old ranges
+  could not reach it. `backstage-cli versions:bump` raises every range to its target: put the runtime
+  ones back after running it, then re-resolve the lockfile with `yarn up -R '@backstage/*'`, which
+  leaves the manifests alone. `plugin-catalog-node` admits two majors for the same reason; `4.0.0`
+  ships the code of `3.0.0`, and only its dependency ranges and `engines` moved.
 
 ## Conventions
 
 - **snake_case** for all file names
 - **No `any`** — use `unknown` with type narrowing
+- TypeScript **6.0**, the newest `@typescript-eslint` accepts. `7` replaces the compiler API that it
+  and `rollup-plugin-dts` call, so linting and building both fail under it
 - **BDD tests** with `// given`, `// when`, `// then` blocks
 - **No mock libraries.** Hand-rolled doubles in `test/doubles/`, builders in `test/builders/`
 - Material UI **v4** (`@material-ui/core`), matching `@backstage/core-components`
-- React **18**, matching the Backstage peer ranges
+- React **18**, matching the Backstage peer ranges. None of them accepts `19`, which also removed the
+  `findDOMNode` that Material UI v4 calls, so no page of the plugin renders on it
+- Express **4**, which is what `@backstage/backend-defaults` mounts this router in. The types of
+  `httpRouter` and `httpAuth` are Express 4's, so a router built with `5` does not compile against them
 
 ## Testing
 
@@ -787,24 +808,17 @@ Do not add a `collectCoverageFrom` exclusion to make a threshold pass; write the
 action still reads the Jest `coverage-summary.json` correctly and the job passes. Do not add a
 `vite.config.ts` to silence it — this project has no Vite in its toolchain.
 
-### `install_run_scripts: true`
+### The quality gate runs no dependency's build script
 
 The shared workflow installs with `yarn install --immutable --mode=skip-build`, so no dependency's
-lifecycle script runs as the CI user. This repository has to opt back in, because the store tests
-open a real SQLite database through `TestDatabases` and `better-sqlite3` is a native addon: its
-install script is what produces `build/Release/better_sqlite3.node`. Without the flag every
-`KnexCodeHealthStore` test fails with "Could not locate the bindings file", listing the paths it
-tried — which is the signature to recognise, since nothing in the message names the install mode.
+lifecycle script runs as the CI user, and nothing here needs one. The store tests open a real SQLite
+database through `TestDatabases`, and `better-sqlite3` 13, which Backstage `1.58` brings, ships its
+native binary for every platform inside the package.
 
-The flag does not restore lifecycle scripts during resolution. It appends `yarn rebuild` after the
-install, so build scripts run only once the lockfile CI already refused to modify is in place.
-
-Reproduce it locally with `rm node_modules/better-sqlite3/build/Release/better_sqlite3.node` followed
-by `yarn install --immutable --mode=skip-build`; `yarn rebuild` puts it back.
-
-This arrived without a commit here: the shared workflow is referenced at `@main`, and the change
-landed upstream on 2026-08-18 in `rios0rios0/pipelines@fd67e75`. A green `main` can therefore go red
-with nothing in this repository having moved.
+Up to version 12 an install script fetched or compiled it, and this repository passed
+`install_run_scripts: true` to the shared workflow for it. If every `KnexCodeHealthStore` test ever
+fails with "Could not locate the bindings file", a dependency needs its build script again: that
+input appends `yarn rebuild` to the install.
 
 ### `trivy.yaml`
 
