@@ -24,7 +24,7 @@
     "test:ci": "backstage-cli repo test --watch=false --coverage --reporters=default --reporters=jest-junit",
     "test:watch": "backstage-cli repo test"
   },
-  "//resolutions": "Patched versions of transitive build-tooling dependencies carrying published advisories. Every target is the version GitHub records as the first patched release for the advisory in question. Each key repeats the descriptor its dependents actually declare, so a line that stops matching becomes a no-op instead of dragging an unrelated version range along with it. `css-select` and `domutils` cross majors and have to move together: `domutils` is patched only from 4.1.0, which no longer exports the `isTag` that `css-select@4` reads from it, and `css-select@7` is the first release built on `domutils@4`. Neither the audit nor `build` would notice that breaking, because the two are loaded only by `html-webpack-plugin`'s error page and by `cssnano`, which a plugin build never runs. Yarn only honours `resolutions` declared by the workspace root, so this block cannot move into a package.",
+  "//resolutions": "Patched versions of transitive build-tooling dependencies carrying published advisories. Every target is the version GitHub records as the first patched release for the advisory in question. Each key repeats the descriptor its dependents actually declare, so a line that stops matching becomes a no-op instead of dragging an unrelated version range along with it. `css-select` and `domutils` cross majors and have to move together: `domutils` is patched only from 4.1.0, which no longer exports the `isTag` that `css-select@4` reads from it, and `css-select@7` is the first release built on `domutils@4`. Neither the audit nor `build` would notice that breaking, because the two are loaded only by `html-webpack-plugin`'s error page and by `cssnano`, which a plugin build never runs. `parse5` crosses a major as well, under `jsdom@26`, which Jest's environment pins: `8.1.1` is the first patched release, it ships ES modules only, and the Node releases this repository supports load those with `require`. Yarn only honours `resolutions` declared by the workspace root, so this block cannot move into a package.",
   "resolutions": {
     "brace-expansion@npm:^1.1.7": "^1.1.21",
     "brace-expansion@npm:^2.0.1": "^2.1.7",
@@ -53,7 +53,9 @@
     "websocket-driver@npm:>=0.5.1": "^0.8.3",
     "websocket-driver@npm:^0.7.4": "^0.8.3",
     "ws@npm:8.21.3": "^8.23.0",
-    "ws@npm:^8.18.0": "^8.23.0"
+    "ws@npm:^8.18.0": "^8.23.0",
+    "parse5@npm:^7.0.0": "^8.1.1",
+    "parse5@npm:^7.2.1": "^8.1.1"
   },
   "devDependencies": {
     "@backstage/cli": "^0.37.0",
