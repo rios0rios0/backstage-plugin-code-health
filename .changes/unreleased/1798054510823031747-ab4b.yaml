@@ -1,0 +1,3 @@
+kind: 'Security'
+body: 'raised `css-select` to `7.0.0` with `domutils` at `4.1.2`, and `websocket-driver` to `0.8.3`, all through `resolutions`, closing four high-severity advisories in the build tooling for real (GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr, GHSA-mxfr-rg9v-vp3c and GHSA-pgmr-8h6h-x8vv). Five `npmAuditIgnoreAdvisories` entries are gone with them: the two `websocket-driver` ones, expired since 2026-12-08, and the `node-forge`, `braces` and `http-cache-semantics` ones, whose advisories GitHub withdrew. The `tar` entry for GHSA-9239-v992-p74f carries the ID npm re-issued it under, and seven `resolutions` that matched no dependency any more were removed. Nothing here reaches the three published packages'
+time: '2026-12-23T19:35:10.822893735Z'
