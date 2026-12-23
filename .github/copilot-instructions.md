@@ -297,9 +297,9 @@ GET  /access                      POST /ingestion/reset        POST /refresh
 - **Only a row with a `vcs` identity is measured for commits, pull requests and reviews.**
   `meanRate` skips null, not zero, and those fields cannot be null, so a Jira-only person used to
   drag the commit mean down. `measuredByVersionControl` gates both the fleet reference and the score.
-- **`.github/workflows/default.yaml` passes `install_run_scripts: true`.** The shared workflow
-  installs with `--mode=skip-build`, and `better-sqlite3` is a native addon the store tests need.
-  Removing the flag fails every `KnexCodeHealthStore` test with "Could not locate the bindings file".
+- **The quality gate runs no dependency's build script.** The shared workflow installs with
+  `--mode=skip-build`, and the store tests need no build: `better-sqlite3` 13 ships its native binary
+  in the package. "Could not locate the bindings file" means a dependency needs its script again.
 
 ## Conventions
 
