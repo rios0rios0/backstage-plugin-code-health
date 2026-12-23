@@ -2,6 +2,7 @@ import { renderInTestApp } from "@backstage/test-utils";
 import type {
   IntegrationCapabilities,
   JiraContributorMetrics,
+  SonarMetrics,
 } from "@rios0rios0/backstage-plugin-code-health-common";
 import {
   DEFAULT_PRODUCTIVITY_WEIGHTS,
@@ -989,6 +990,74 @@ describe("ContributorsTable productivity column", () => {
     // be on both sides because the only row measured is the team average.
     expect(withoutJira).toBe("57");
     expect(Number(scoreText())).toBeLessThan(Number(withoutJira));
+  });
+});
+
+describe("ContributorsTable sorting", () => {
+  type Describe = (contributor: ContributorBuilder) => ContributorBuilder;
+
+  const sonar = (overrides: Partial<SonarMetrics>): SonarMetrics => ({
+    bugs: 0,
+    codeSmells: 0,
+    securityHotspots: 0,
+    vulnerabilities: 0,
+    coverage: 0,
+    duplications: 0,
+    technicalDebt: "0min",
+    technicalDebtMinutes: 0,
+    qualityGateStatus: "OK",
+    ...overrides,
+  });
+
+  // A heading, the way its first click sorts, a row that sorts lower and one
+  // that sorts higher.
+  it.each<[string, "ascending" | "descending", Describe, Describe]>([
+    ["Role", "ascending", (c) => c.withRole("engineer"), (c) => c.withRole("lead")],
+    ["PRs created", "descending", (c) => c.withPullRequests(2, 0), (c) => c.withPullRequests(10, 0)],
+    ["PRs approved", "descending", (c) => c.withReviewsApproved(2), (c) => c.withReviewsApproved(10)],
+    ["Code churn", "descending", (c) => c.withFileChurn(2), (c) => c.withLinesOfCode(10)],
+    ["Approval rate", "descending", (c) => c.withPrApprovalRate(9), (c) => c.withPrApprovalRate(80)],
+    ["Pipeline", "descending", (c) => c.withPipelineSuccessRate(9), (c) => c.withPipelineSuccessRate(80)],
+    ["Bugs", "descending", (c) => c.withSonarMetrics(sonar({ bugs: 2 })), (c) => c.withSonarMetrics(sonar({ bugs: 10 }))],
+    ["Smells", "descending", (c) => c.withSonarMetrics(sonar({ codeSmells: 2 })), (c) => c.withSonarMetrics(sonar({ codeSmells: 10 }))],
+    ["Hotspots", "descending", (c) => c.withSonarMetrics(sonar({ securityHotspots: 2 })), (c) => c.withSonarMetrics(sonar({ securityHotspots: 10 }))],
+    ["Vulns", "descending", (c) => c.withSonarMetrics(sonar({ vulnerabilities: 2 })), (c) => c.withSonarMetrics(sonar({ vulnerabilities: 10 }))],
+    ["Coverage", "descending", (c) => c.withSonarMetrics(sonar({ coverage: 9 })), (c) => c.withSonarMetrics(sonar({ coverage: 80 }))],
+    ["Dups", "descending", (c) => c.withSonarMetrics(sonar({ duplications: 2 })), (c) => c.withSonarMetrics(sonar({ duplications: 10 }))],
+    ["Debt", "ascending", (c) => c.withSonarMetrics(sonar({ technicalDebt: "2d" })), (c) => c.withSonarMetrics(sonar({ technicalDebt: "10d" }))],
+  ])("should sort on %s when its heading is clicked", async (heading, first, lower, higher) => {
+    // given
+    // The names run against the column, so a heading that sorted nothing, or
+    // sorted on another field, is caught by one of the two clicks.
+    await render(
+      <ContributorsTable
+        window={WINDOW}
+        contributors={[
+          higher(ContributorBuilder.create()).withDisplayName("a-higher").build(),
+          lower(ContributorBuilder.create()).withDisplayName("b-lower").build(),
+        ]}
+        totalCount={2}
+        isLoading={false}
+      />,
+    );
+    const names = () =>
+      within(screen.getByTestId("tableBody"))
+        .getAllByRole("row")
+        .map((row) => within(row).getAllByRole("link")[0].textContent);
+    const ascending = ["b-lower", "a-higher"];
+    const descending = ["a-higher", "b-lower"];
+
+    // when
+    fireEvent.click(screen.getByText(heading));
+
+    // then
+    expect(names()).toEqual(first === "ascending" ? ascending : descending);
+
+    // when
+    fireEvent.click(screen.getByText(heading));
+
+    // then
+    expect(names()).toEqual(first === "ascending" ? descending : ascending);
   });
 });
 

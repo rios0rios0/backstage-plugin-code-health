@@ -114,7 +114,7 @@ Hexagonal: `domain/` holds entities, commands and ports; `infrastructure/` holds
 | `src/presentation/hooks/use_identities.ts` | The Identities screen's read and its four writes, each of which reloads the listing rather than patching a row |
 | `src/presentation/hooks/use_directory_search.ts` | The link picker's search: asked once the typing pauses, for two characters or more, with a stale reply never landing on a later query |
 | `src/presentation/components/identity_link_cell.tsx` | The likely-match chips and the searching picker behind them; the Link button enables only for a picked user or text that parses as a reference |
-| `src/presentation/components/data_table.tsx` | The one table every listing renders through: sorting, a filter row whose selects can carry a label distinct from the value they filter on, and `PaginationControls` with the page size every table shares |
+| `src/presentation/components/data_table.tsx` | The one table every listing renders through: sorting, a filter row whose selects can carry a label distinct from the value they filter on, `PaginationControls` with the page size every table shares, and `dataTableFeatures`, which is what TanStack Table lets any of them do |
 | `src/domain/entities/repository_audit.ts` | The gaps a column filter cannot express — absence, negation, either-of-two — as predicates dispatched by id, with their counts |
 | `src/presentation/components/repository_audit_filters.tsx` | The chip row above the repositories table, each chip carrying how many repositories it matches |
 | `src/infrastructure/http/code_health_backend_client.ts` | The only thing the browser talks to |
@@ -393,7 +393,7 @@ The wire contract, and the pure functions both sides have to agree on.
 - **The chips intersect, and they reset the page by hand.** Every other filter on the table narrows,
   so a set of chips that widened would make the two kinds of control disagree about what picking
   more of them does — and each chip carries its own count, so the populations are legible one at a
-  time without a union. They filter the `data` handed to `useReactTable` rather than going through
+  time without a union. They filter the `data` handed to `useTable` rather than going through
   TanStack's own column filter state, which means nothing resets the page index for them: a reader
   on page three who ticks an audit matching four repositories would be left looking at an empty
   table under "3 / 1". `resetPage` is called from the toggle and from the clear.
@@ -461,6 +461,12 @@ The wire contract, and the pure functions both sides have to agree on.
   ask for a shorter page. The sizes are one list, `PAGE_SIZE_OPTIONS`, so a size picked on one table
   is on offer on the next; the card opens on ten rather than twenty-five because it shares its page
   with a dozen charts.
+- **`dataTableFeatures` registers two sort functions that no column names, and both are needed.**
+  TanStack Table 9 does only what a table registers, and a column that sets no `sortFn` sorts on
+  `"auto"`, which looks `alphanumeric` and `text` up in that registry. Leave them out and nothing
+  fails: the comparison falls back to character codes, so `repo-10` sorts before `repo-2` and every
+  capital before every lowercase letter. The compiler checks only the functions a column names, so
+  `data_table.test.tsx` is what holds these two in place.
 - **The link picker searches the directory; it never enumerates it into the browser.** The field on
   an unlinked Identities row is an Autocomplete over the row's likely matches plus whatever
   `GET /v1/identities/users?q=` returns for the text typed, asked through `useDirectorySearch` only

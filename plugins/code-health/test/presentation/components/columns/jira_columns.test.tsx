@@ -9,10 +9,11 @@ import {
   EMPTY_JIRA_INTERACTIONS,
   EMPTY_JIRA_ISSUE_TYPES,
 } from "@rios0rios0/backstage-plugin-code-health-common";
-import type { ColumnDef } from "@tanstack/react-table";
-import { getCoreRowModel, getSortedRowModel, useReactTable } from "@tanstack/react-table";
+import type { RowData } from "@tanstack/react-table";
+import { useTable } from "@tanstack/react-table";
 import { MemoryRouter } from "react-router-dom";
-import { DataTable } from "../../../../src/presentation/components/data_table";
+import type { DataTableColumn } from "../../../../src/presentation/components/data_table";
+import { DataTable, dataTableFeatures } from "../../../../src/presentation/components/data_table";
 import {
   jiraContributorColumns,
   jiraRepositoryColumns,
@@ -69,20 +70,19 @@ const projectMetrics = (
  * `DataTable` the real tables use, so a cell that renders only under the real
  * table's markup cannot pass here.
  */
-const Harness = <T,>({
+const Harness = <T extends RowData>({
   data,
   columns,
   sortBy,
 }: {
   data: T[];
-  columns: ColumnDef<T>[];
+  columns: DataTableColumn<T>[];
   sortBy?: string;
 }) => {
-  const table = useReactTable({
+  const table = useTable({
+    features: dataTableFeatures,
     data,
     columns,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     ...(sortBy === undefined
       ? {}
       : { state: { sorting: [{ id: sortBy, desc: true }] } }),

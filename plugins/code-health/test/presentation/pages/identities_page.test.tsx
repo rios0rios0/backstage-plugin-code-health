@@ -313,6 +313,42 @@ describe("IdentitiesPage", () => {
     expect(screen.getByText("Dev 07")).toBeInTheDocument();
   });
 
+  // A heading, a row that sorts lower on it and one that sorts higher.
+  it.each<[string, IdentityRowBuilder, IdentityRowBuilder]>([
+    ["Source", IdentityRowBuilder.create().from("jira", "b"), IdentityRowBuilder.create().from("wakatime", "a")],
+    ["Person", IdentityRowBuilder.create().from("vcs", "b").linkedTo("user:default/ana"), IdentityRowBuilder.create().from("vcs", "a").linkedTo("user:default/zoe")],
+    ["Measurement", IdentityRowBuilder.create().from("vcs", "b").excludedAs("automated-bot"), IdentityRowBuilder.create().from("vcs", "a")],
+  ])("should sort on %s when its heading is clicked", async (heading, lower, higher) => {
+    // given
+    // The names run against the column, so a heading that sorted nothing, or
+    // sorted on another field, is caught by one of the two clicks.
+    renderPage(
+      new StubIdentityService().withRows([
+        higher.named("Ana Higher").build(),
+        lower.named("Bea Lower").build(),
+      ]),
+    );
+    showEveryAccount();
+    await waitFor(() => expect(listedRows()).toHaveLength(2));
+    const names = () =>
+      listedRows().map((row) => /Ana Higher|Bea Lower/u.exec(row.textContent ?? "")?.[0]);
+    const columnHeading = within(
+      screen.getByRole("table", { name: "Identities" }),
+    ).getByText(heading);
+
+    // when
+    fireEvent.click(columnHeading);
+
+    // then
+    expect(names()).toEqual(["Bea Lower", "Ana Higher"]);
+
+    // when
+    fireEvent.click(columnHeading);
+
+    // then
+    expect(names()).toEqual(["Ana Higher", "Bea Lower"]);
+  });
+
   it("should dim an excluded row rather than hide it", async () => {
     // given
     const bot = IdentityRowBuilder.create()
@@ -327,9 +363,9 @@ describe("IdentitiesPage", () => {
     await waitFor(() => expect(screen.getByText("Automated bot")).toBeInTheDocument());
 
     // then
-    const [person, excluded] = listedRows();
-    expect(person?.className).not.toMatch(/excludedRow/u);
-    expect(excluded?.className).toMatch(/excludedRow/u);
+    const rowSaying = (text: string) => screen.getByText(text).closest("tr");
+    expect(rowSaying("Felipe Rios")?.className).not.toMatch(/excludedRow/u);
+    expect(rowSaying("Automated bot")?.className).toMatch(/excludedRow/u);
   });
 
   it("should drop a row off the listing once it has a person", async () => {

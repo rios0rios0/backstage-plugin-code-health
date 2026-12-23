@@ -124,6 +124,49 @@ describe("OwnedRepositoriesCard", () => {
     expect(namesInOrder()).toEqual(["covered", "billing", "brand-new"]);
   });
 
+  // A heading, the way its first click sorts, a row that sorts lower and one
+  // that sorts higher.
+  it.each<
+    [
+      string,
+      "ascending" | "descending",
+      (repository: RepositoryBuilder) => RepositoryBuilder,
+      (repository: RepositoryBuilder) => RepositoryBuilder,
+    ]
+  >([
+    ["Quality gate", "ascending", (r) => r.withQualityGate("ERROR"), (r) => r.withQualityGate("OK")],
+    ["Bugs", "descending", (r) => r.withSonarMetrics({ bugs: 2 }), (r) => r.withSonarMetrics({ bugs: 10 })],
+    ["Vulns", "descending", (r) => r.withSonarMetrics({ vulnerabilities: 2 }), (r) => r.withSonarMetrics({ vulnerabilities: 10 })],
+    ["Debt", "descending", (r) => r.withSonarMetrics({ technicalDebtMinutes: 60 }), (r) => r.withSonarMetrics({ technicalDebtMinutes: 480 })],
+    ["CI", "ascending", (r) => r.withCiStatus("FAILURE"), (r) => r.withCiStatus("SUCCESS")],
+    ["Compliance", "ascending", (r) => r.withComplianceColor("green"), (r) => r.withComplianceColor("red")],
+    ["Docs", "ascending", (r) => r.withDocumentationState("documented"), (r) => r.withDocumentationState("missing")],
+  ])("should sort on %s when its heading is clicked", async (heading, first, lower, higher) => {
+    // given
+    // The names run against the column, so a heading that sorted nothing, or
+    // sorted on another field, is caught by one of the two clicks.
+    await renderCard({
+      repositories: [
+        higher(RepositoryBuilder.create()).withName("a-higher").build(),
+        lower(RepositoryBuilder.create()).withName("b-lower").build(),
+      ],
+    });
+    const ascending = ["b-lower", "a-higher"];
+    const descending = ["a-higher", "b-lower"];
+
+    // when
+    fireEvent.click(screen.getByText(heading));
+
+    // then
+    expect(namesInOrder()).toEqual(first === "ascending" ? ascending : descending);
+
+    // when
+    fireEvent.click(screen.getByText(heading));
+
+    // then
+    expect(namesInOrder()).toEqual(first === "ascending" ? descending : ascending);
+  });
+
   it("should filter by name and by the status columns", async () => {
     // given
     await renderCard({ repositories: [healthy, unhealthy, unmeasured] });

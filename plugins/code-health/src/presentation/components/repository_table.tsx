@@ -11,14 +11,8 @@ import Typography from "@material-ui/core/Typography";
 import { makeStyles } from "@material-ui/core/styles";
 import HelpOutlineIcon from "@material-ui/icons/HelpOutline";
 import LaunchIcon from "@material-ui/icons/Launch";
-import type { ColumnDef, ColumnFiltersState, SortingState } from "@tanstack/react-table";
-import {
-  getCoreRowModel,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-  useReactTable,
-} from "@tanstack/react-table";
+import type { ColumnFiltersState, SortingState } from "@tanstack/react-table";
+import { useTable } from "@tanstack/react-table";
 import type {
   EntityProfile,
   IntegrationCapabilities,
@@ -44,7 +38,13 @@ import { repositoryDetailRouteRef } from "../../routes";
 import { useChartPalette } from "./charts/chart_palette";
 import { BadgeStatusCell } from "./badge_status_cell";
 import { ComplianceBadge } from "./compliance_badge";
-import { DataTable, DEFAULT_PAGE_SIZE, PaginationControls } from "./data_table";
+import type { DataTableColumn } from "./data_table";
+import {
+  DataTable,
+  dataTableFeatures,
+  DEFAULT_PAGE_SIZE,
+  PaginationControls,
+} from "./data_table";
 import { ApiExposureBadge } from "./api_exposure_badge";
 import { DocumentationBadge } from "./documentation_badge";
 import {
@@ -418,7 +418,7 @@ interface ColumnOptions {
 const buildColumns = ({
   expectedDefaultBranch,
   defaultBranches,
-}: ColumnOptions): ColumnDef<RepositorySummary>[] => [
+}: ColumnOptions): DataTableColumn<RepositorySummary>[] => [
   {
     accessorKey: "fullName",
     header: "Repository",
@@ -745,17 +745,14 @@ export const RepositoryTable = ({
     ],
   );
 
-  const table = useReactTable({
+  const table = useTable({
+    features: dataTableFeatures,
     data: filteredData,
     columns: allColumns,
     state: { sorting, columnFilters },
     onSortingChange: setSorting,
     onColumnFiltersChange: setColumnFilters,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    initialState: { pagination: { pageSize: DEFAULT_PAGE_SIZE } },
+    initialState: { pagination: { pageIndex: 0, pageSize: DEFAULT_PAGE_SIZE } },
   });
 
   /**
@@ -765,8 +762,12 @@ export const RepositoryTable = ({
    * state, so nothing resets the page index for them: a reader on page three
    * who ticks an audit matching four repositories would otherwise be left
    * looking at an empty table with "3 / 1" under it.
+   *
+   * It holds on to the method rather than to the table, because `useTable`
+   * hands back a new object on every render and its methods stay the same.
    */
-  const resetPage = useCallback(() => table.setPageIndex(0), [table]);
+  const { setPageIndex } = table;
+  const resetPage = useCallback(() => setPageIndex(0), [setPageIndex]);
 
   const toggleAudit = useCallback(
     (id: RepositoryAuditId) => {

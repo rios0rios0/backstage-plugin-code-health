@@ -93,6 +93,9 @@ GET  /access                      POST /ingestion/reset        POST /refresh
   entry to `REPOSITORY_AUDITS` rather than a branch anywhere else — the dispatch is a lookup by id.
   The chips intersect, like every other filter on the table, and they change the table's `data`
   rather than TanStack's filter state, which is why the page index is reset by hand.
+- **`dataTableFeatures` registers two sort functions that no column names.** A column that sets no
+  `sortFn` looks `alphanumeric` and `text` up there by name, and without them the table falls back to
+  comparing character codes instead of failing: `repo-10` sorts before `repo-2`.
 - **A missing `complianceStatus` is never a failing one.** `pipelineExists === false` is a
   measurement; `complianceStatus === null` is the absence of one, and a repository no snapshot has
   reached has an unknown pipeline rather than a missing one. That is what the `unmeasured` audit is

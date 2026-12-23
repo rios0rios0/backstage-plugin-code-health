@@ -15,7 +15,7 @@ import {
   formatPercent,
   formatTokens,
 } from "@rios0rios0/backstage-plugin-code-health-common";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { DataTableColumn } from "../data_table";
 import { EmptyCell } from "../empty_cell";
 
 const useStyles = makeStyles(() => ({
@@ -85,7 +85,7 @@ const topSlice = (
  * A factory rather than a constant, so nothing is built for an integration the
  * backend was never configured with.
  */
-export const wakaTimeContributorColumns = (): ColumnDef<ContributorSummary>[] => [
+export const wakaTimeContributorColumns = (): DataTableColumn<ContributorSummary>[] => [
   {
     id: "codingTime",
     accessorFn: (row) => row.wakaTimeMetrics?.totalSeconds ?? -1,
@@ -189,7 +189,7 @@ export const wakaTimeContributorColumns = (): ColumnDef<ContributorSummary>[] =>
  * have coding time and no AI figures at all. Rendering the columns anyway would
  * fill a screen with em dashes that look like a fault.
  */
-export const wakaTimeAiColumns = (): ColumnDef<ContributorSummary>[] => [
+export const wakaTimeAiColumns = (): DataTableColumn<ContributorSummary>[] => [
   {
     id: "aiTokens",
     accessorFn: (row) => {
@@ -250,7 +250,7 @@ export const hasAiMetrics = (contributors: readonly ContributorSummary[]): boole
       contributor.wakaTimeMetrics !== null && contributor.wakaTimeMetrics.ai !== null,
   );
 
-export const wakaTimeRepositoryColumns = (): ColumnDef<RepositorySummary>[] => [
+export const wakaTimeRepositoryColumns = (): DataTableColumn<RepositorySummary>[] => [
   {
     id: "repositoryCodingTime",
     accessorFn: (row) => row.wakaTimeMetrics?.totalSeconds ?? -1,

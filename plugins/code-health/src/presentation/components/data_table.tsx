@@ -13,8 +13,21 @@ import TableSortLabel from "@material-ui/core/TableSortLabel";
 import TextField from "@material-ui/core/TextField";
 import Typography from "@material-ui/core/Typography";
 import { makeStyles } from "@material-ui/core/styles";
-import type { Column, RowData, Table as TanstackTable } from "@tanstack/react-table";
-import { flexRender } from "@tanstack/react-table";
+import type { Column, ColumnDef, ReactTable, RowData } from "@tanstack/react-table";
+import {
+  columnFilteringFeature,
+  createFilteredRowModel,
+  createPaginatedRowModel,
+  createSortedRowModel,
+  filterFn_includesString,
+  flexRender,
+  metaHelper,
+  rowPaginationFeature,
+  rowSortingFeature,
+  sortFn_alphanumeric,
+  sortFn_text,
+  tableFeatures,
+} from "@tanstack/react-table";
 
 /**
  * One entry of a select filter, when the value the filter function compares is
@@ -31,14 +44,39 @@ export interface FilterOption {
   readonly label: string;
 }
 
-declare module "@tanstack/react-table" {
-  interface ColumnMeta<TData extends RowData, TValue> {
-    filterType?: "select";
-    options?: readonly (string | FilterOption)[];
-    /** Present only to satisfy the declaration merge signature. */
-    _phantom?: [TData, TValue];
-  }
+/** What a column tells the filter row about the control it needs. */
+interface DataTableColumnMeta {
+  readonly filterType?: "select";
+  readonly options?: readonly (string | FilterOption)[];
 }
+
+/**
+ * What every table here can do, which TanStack has to be told: a table can only
+ * do what its features name.
+ *
+ * The two sort functions are the ones to be careful with. The compiler checks
+ * every function a column names, and no column names these: one that sets no
+ * function of its own sorts on `"auto"`, which looks the pair up here and,
+ * finding neither, falls back to comparing character codes without a word —
+ * `repo-10` before `repo-2`, `v1.10.0` before `v1.9.0`, and every capital
+ * before every lowercase letter.
+ */
+export const dataTableFeatures = tableFeatures({
+  columnFilteringFeature,
+  rowPaginationFeature,
+  rowSortingFeature,
+  filteredRowModel: createFilteredRowModel(),
+  paginatedRowModel: createPaginatedRowModel(),
+  sortedRowModel: createSortedRowModel(),
+  filterFns: { includesString: filterFn_includesString },
+  sortFns: { alphanumeric: sortFn_alphanumeric, text: sortFn_text },
+  columnMeta: metaHelper<DataTableColumnMeta>(),
+});
+
+export type DataTableFeatures = typeof dataTableFeatures;
+
+/** A column of any table that renders through `DataTable`. */
+export type DataTableColumn<T extends RowData> = ColumnDef<DataTableFeatures, T>;
 
 const asFilterOption = (option: string | FilterOption): FilterOption =>
   typeof option === "string" ? { value: option, label: option } : option;
@@ -83,7 +121,11 @@ const useStyles = makeStyles((theme) => ({
   },
 }));
 
-const ColumnFilter = <T,>({ column }: { column: Column<T, unknown> }) => {
+const ColumnFilter = <T extends RowData>({
+  column,
+}: {
+  column: Column<DataTableFeatures, T, unknown>;
+}) => {
   const meta = column.columnDef.meta;
   const value = (column.getFilterValue() as string) ?? "";
   const handleChange = (event: React.ChangeEvent<{ value: unknown }>) =>
@@ -127,8 +169,8 @@ const ColumnFilter = <T,>({ column }: { column: Column<T, unknown> }) => {
   );
 };
 
-export interface PaginationControlsProps<T> {
-  readonly table: TanstackTable<T>;
+export interface PaginationControlsProps<T extends RowData> {
+  readonly table: ReactTable<DataTableFeatures, T>;
 }
 
 /**
@@ -141,9 +183,11 @@ export interface PaginationControlsProps<T> {
  * shorter page. The size lives here rather than on each table so it is one
  * control, in one place, on every table that pages.
  */
-export const PaginationControls = <T,>({ table }: PaginationControlsProps<T>) => {
+export const PaginationControls = <T extends RowData>({
+  table,
+}: PaginationControlsProps<T>) => {
   const classes = useStyles();
-  const { pageIndex, pageSize } = table.getState().pagination;
+  const { pageIndex, pageSize } = table.state.pagination;
   const pageCount = Math.max(table.getPageCount(), 1);
 
   return (
@@ -190,8 +234,8 @@ export const PaginationControls = <T,>({ table }: PaginationControlsProps<T>) =>
   );
 };
 
-interface DataTableProps<T> {
-  table: TanstackTable<T>;
+interface DataTableProps<T extends RowData> {
+  table: ReactTable<DataTableFeatures, T>;
   isLoading: boolean;
   skeletonRows?: number;
   /** What the table is a table of, for assistive technology. */
@@ -200,7 +244,7 @@ interface DataTableProps<T> {
   rowClassName?: (row: T) => string | undefined;
 }
 
-export const DataTable = <T,>({
+export const DataTable = <T extends RowData>({
   table,
   isLoading,
   skeletonRows = 8,
@@ -264,7 +308,7 @@ export const DataTable = <T,>({
               ))
             : table.getRowModel().rows.map((row) => (
                 <TableRow key={row.id} hover className={rowClassName?.(row.original)}>
-                  {row.getVisibleCells().map((cell) => (
+                  {row.getAllCells().map((cell) => (
                     <TableCell key={cell.id} className={classes.bodyCell}>
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </TableCell>

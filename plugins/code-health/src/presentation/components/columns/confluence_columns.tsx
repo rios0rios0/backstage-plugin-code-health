@@ -14,11 +14,11 @@ import Tooltip from "@material-ui/core/Tooltip";
 import Typography from "@material-ui/core/Typography";
 import { makeStyles } from "@material-ui/core/styles";
 import HelpOutlineIcon from "@material-ui/icons/HelpOutline";
-import type { ColumnDef } from "@tanstack/react-table";
 import {
   contributorConfluence,
   repositoryConfluence,
 } from "../../../domain/entities/confluence_insights";
+import type { DataTableColumn } from "../data_table";
 import { EmptyCell } from "../empty_cell";
 
 const useStyles = makeStyles((theme) => ({
@@ -200,7 +200,7 @@ const ViewsCell = ({
  * A factory rather than a constant so nothing is built for a backend with no
  * Confluence configured: the page calls it only when the capability flag is on.
  */
-export const confluenceContributorColumns = (): ColumnDef<ContributorSummary>[] => [
+export const confluenceContributorColumns = (): DataTableColumn<ContributorSummary>[] => [
   {
     id: "confluencePages",
     accessorFn: (row) => contributorConfluence(row)?.pagesCreated ?? null,
@@ -308,7 +308,7 @@ export const confluenceContributorColumns = (): ColumnDef<ContributorSummary>[] 
 ];
 
 /** The Confluence columns of the repositories table. */
-export const confluenceRepositoryColumns = (): ColumnDef<RepositorySummary>[] => [
+export const confluenceRepositoryColumns = (): DataTableColumn<RepositorySummary>[] => [
   {
     id: "confluenceSpace",
     accessorFn: (row) => repositoryConfluence(row)?.space.key ?? null,

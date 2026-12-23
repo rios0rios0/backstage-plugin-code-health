@@ -9,6 +9,7 @@ import type {
   Release,
   RepositoryActivity,
   RepositorySummary,
+  SonarMetrics,
   Tag,
   WorkflowStatus,
 } from "@rios0rios0/backstage-plugin-code-health-common";
@@ -84,6 +85,32 @@ export class RepositoryBuilder {
 
   withOwner(ownerRef: string | null): this {
     this.props = { ...this.props, ownerRef };
+    return this;
+  }
+
+  /** Every branch the repository has, the default one included. */
+  withBranches(...branches: readonly string[]): this {
+    this.props = { ...this.props, branches };
+    return this;
+  }
+
+  /** Sets the metrics named and zeroes the rest, on a project that passes its gate. */
+  withSonarMetrics(overrides: Partial<SonarMetrics>): this {
+    this.props = {
+      ...this.props,
+      sonarMetrics: {
+        bugs: 0,
+        codeSmells: 0,
+        securityHotspots: 0,
+        vulnerabilities: 0,
+        coverage: 0,
+        duplications: 0,
+        technicalDebt: "0min",
+        technicalDebtMinutes: 0,
+        qualityGateStatus: "OK",
+        ...overrides,
+      },
+    };
     return this;
   }
 

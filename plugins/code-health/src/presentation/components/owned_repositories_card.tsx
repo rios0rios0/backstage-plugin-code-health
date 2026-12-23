@@ -6,18 +6,12 @@ import Tooltip from "@material-ui/core/Tooltip";
 import Typography from "@material-ui/core/Typography";
 import { makeStyles } from "@material-ui/core/styles";
 import type {
-  ColumnDef,
   ColumnFiltersState,
-  SortingFn,
+  RowData,
+  SortFn,
   SortingState,
 } from "@tanstack/react-table";
-import {
-  getCoreRowModel,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-  useReactTable,
-} from "@tanstack/react-table";
+import { useTable } from "@tanstack/react-table";
 import type {
   OwnershipInfo,
   RepositoryHealthScore,
@@ -42,7 +36,8 @@ import {
   QUALITY_GATE_FILTER_OPTIONS,
 } from "./columns/filter_options";
 import { ComplianceBadge } from "./compliance_badge";
-import { DataTable, PaginationControls } from "./data_table";
+import type { DataTableColumn, DataTableFeatures } from "./data_table";
+import { DataTable, dataTableFeatures, PaginationControls } from "./data_table";
 import { DocumentationBadge } from "./documentation_badge";
 import { EmptyCell } from "./empty_cell";
 import { SCORE_BAND_LABELS } from "./score_card";
@@ -112,7 +107,10 @@ const HEALTH_COLUMN = "health";
  * "before" when descending, which the table then flips back to "after".
  */
 const measuredFirst =
-  <T,>(pick: (row: T) => number | null, descending: boolean): SortingFn<T> =>
+  <T extends RowData>(
+    pick: (row: T) => number | null,
+    descending: boolean,
+  ): SortFn<DataTableFeatures, T> =>
   (left, right) => {
     const a = pick(left.original);
     const b = pick(right.original);
@@ -188,7 +186,9 @@ const RepositoryNameCell = ({ repository }: { repository: RepositorySummary }) =
  * which is why the sort direction of each is an input here rather than
  * something the table applies afterwards.
  */
-const columnsFor = (descending: (column: string) => boolean): ColumnDef<GradedRepository>[] => [
+const columnsFor = (
+  descending: (column: string) => boolean,
+): DataTableColumn<GradedRepository>[] => [
   {
     id: "name",
     accessorFn: (row) => row.repository.name,
@@ -201,7 +201,7 @@ const columnsFor = (descending: (column: string) => boolean): ColumnDef<GradedRe
     accessorFn: (row) => row.score.value,
     header: "Health",
     cell: ({ row }) => <HealthCell score={row.original.score} />,
-    sortingFn: measuredFirst((row) => row.score.value, descending(HEALTH_COLUMN)),
+    sortFn: measuredFirst((row) => row.score.value, descending(HEALTH_COLUMN)),
     // The card opens worst first, so the first click on the heading has to
     // turn that around to best first rather than switch the sorting off — which
     // is what the numeric default, descending first, would do from here.
@@ -224,7 +224,7 @@ const columnsFor = (descending: (column: string) => boolean): ColumnDef<GradedRe
     accessorFn: (row) => row.repository.sonarMetrics?.bugs ?? null,
     header: "Bugs",
     cell: ({ getValue }) => <MetricCell value={getValue<number | null>()} />,
-    sortingFn: measuredFirst(
+    sortFn: measuredFirst(
       (row) => row.repository.sonarMetrics?.bugs ?? null,
       descending("bugs"),
     ),
@@ -235,7 +235,7 @@ const columnsFor = (descending: (column: string) => boolean): ColumnDef<GradedRe
     accessorFn: (row) => row.repository.sonarMetrics?.vulnerabilities ?? null,
     header: "Vulns",
     cell: ({ getValue }) => <MetricCell value={getValue<number | null>()} />,
-    sortingFn: measuredFirst(
+    sortFn: measuredFirst(
       (row) => row.repository.sonarMetrics?.vulnerabilities ?? null,
       descending("vulnerabilities"),
     ),
@@ -249,7 +249,7 @@ const columnsFor = (descending: (column: string) => boolean): ColumnDef<GradedRe
       const value = getValue<number | null>();
       return <MetricCell value={value === null ? null : `${formatFixed(value)}%`} />;
     },
-    sortingFn: measuredFirst(
+    sortFn: measuredFirst(
       (row) => row.repository.sonarMetrics?.coverage ?? null,
       descending("coverage"),
     ),
@@ -263,7 +263,7 @@ const columnsFor = (descending: (column: string) => boolean): ColumnDef<GradedRe
     cell: ({ row }) => (
       <MetricCell value={row.original.repository.sonarMetrics?.technicalDebt ?? null} />
     ),
-    sortingFn: measuredFirst(
+    sortFn: measuredFirst(
       (row) => row.repository.sonarMetrics?.technicalDebtMinutes ?? null,
       descending("debt"),
     ),
@@ -326,18 +326,15 @@ const OwnedTable = ({ graded }: { graded: GradedRepository[] }) => {
     [sorting],
   );
 
-  const table = useReactTable({
+  const table = useTable({
+    features: dataTableFeatures,
     data: graded,
     columns,
     state: { sorting, columnFilters },
     onSortingChange: setSorting,
     onColumnFiltersChange: setColumnFilters,
     getRowId: (row) => row.repository.id,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    initialState: { pagination: { pageSize: OWNED_PAGE_SIZE } },
+    initialState: { pagination: { pageIndex: 0, pageSize: OWNED_PAGE_SIZE } },
   });
 
   return (
