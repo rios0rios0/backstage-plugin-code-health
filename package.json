@@ -64,8 +64,8 @@
     "ws@npm:^8.18.0": "^8.23.0"
   },
   "devDependencies": {
-    "@backstage/cli": "^0.36.8",
-    "@backstage/cli-defaults": "^0.1.8",
+    "@backstage/cli": "^0.37.0",
+    "@backstage/cli-defaults": "^0.1.9",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.1.2",
     "jest": "^30.4.2",

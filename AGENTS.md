@@ -742,6 +742,16 @@ The wire contract, and the pure functions both sides have to agree on.
   alone, and each carries its own empty and not-measured wording — the Jira notice in particular is
   written three times rather than once, because a reader on the Contributors tab should not have to
   open Insights to learn that no entity carries a `jira/project-key` annotation.
+- **A Backstage bump leaves the `@backstage/*` ranges under `dependencies` where they are.**
+  `backstage.json`, the lockfile and the dev dependencies follow the newest release. A runtime range
+  is a floor, and it moves only when it cannot reach that release or when the code needs something
+  only the new release has. A raised floor makes an app on the previous release install a second copy
+  of the framework under the plugin, and extension data refs and React contexts do not reliably cross
+  copies, so raising one is a breaking change — which the move to `1.57` was, because the old ranges
+  could not reach it. `backstage-cli versions:bump` raises every range to its target: put the runtime
+  ones back after running it, then re-resolve the lockfile with `yarn up -R '@backstage/*'`, which
+  leaves the manifests alone. `plugin-catalog-node` admits two majors for the same reason; `4.0.0`
+  ships the code of `3.0.0`, and only its dependency ranges and `engines` moved.
 
 ## Conventions
 

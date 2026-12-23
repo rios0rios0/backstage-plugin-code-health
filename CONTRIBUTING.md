@@ -7,8 +7,9 @@ development practices, refer to the **[Development Guide](https://github.com/rio
 
 ## Prerequisites
 
-- Node.js 20+
-- [Corepack](https://nodejs.org/api/corepack.html) (ships with Node.js 16.13+)
+- Node.js 24.15+ or 26.13+, the versions the Backstage CLI supports
+- [Corepack](https://nodejs.org/api/corepack.html) (ships with Node.js 24; on Node.js 26 install it with
+  `npm install --global corepack`)
 - [Make](https://www.gnu.org/software/make/)
 - [chlog](https://github.com/luizjhonata/chlog) (`go install github.com/luizjhonata/chlog@latest`)
 - A [Backstage](https://backstage.io) app to try the plugins in (optional, but recommended)
