@@ -768,8 +768,10 @@ The wire contract, and the pure functions both sides have to agree on.
 - **BDD tests** with `// given`, `// when`, `// then` blocks
 - **No mock libraries.** Hand-rolled doubles in `test/doubles/`, builders in `test/builders/`
 - Material UI **v4** (`@material-ui/core`), matching `@backstage/core-components`
-- React **18**, matching the Backstage peer ranges. None of them accepts `19`, which also removed the
-  `findDOMNode` that Material UI v4 calls, so no page of the plugin renders on it
+- React **18** alone. `17` is out because `@backstage/frontend-plugin-api`, which the plugin depends
+  on, does not accept it, and because the `InfoCard` of Backstage `1.58` renders through
+  `@backstage/ui`, which calls hooks `17` lacks. No Backstage range accepts `19`, which also removed
+  the `findDOMNode` that Material UI v4 calls, so no page of the plugin renders on it
 - Express **4**, which is what `@backstage/backend-defaults` mounts this router in. The types of
   `httpRouter` and `httpAuth` are Express 4's, so a router built with `5` does not compile against them
 
