@@ -67,8 +67,8 @@
     "@backstage/cli": "^0.37.0",
     "@backstage/cli-defaults": "^0.1.9",
     "@types/jest": "^30.0.0",
-    "@types/node": "^26.1.2",
-    "jest": "^30.4.2",
+    "@types/node": "^26.6.12",
+    "jest": "^30.5.2",
     "jest-junit": "^17.0.0",
     "typescript": "~5.9.3"
   },
