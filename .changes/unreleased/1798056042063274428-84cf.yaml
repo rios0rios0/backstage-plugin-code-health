@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'changed the workspace to TypeScript `6.0`, from `~5.9.3` to `~6.0.3`, a version Backstage `1.57` and `1.58` both support. The packages it builds and their type definitions are byte for byte the ones `5.9.3` built. TypeScript `7` waits for `@typescript-eslint`, which the Backstage CLI lints with and which accepts nothing from `6.1` up'
+time: '2026-12-23T20:00:42.063101721Z'

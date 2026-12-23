@@ -62,7 +62,7 @@
     "@types/node": "^26.6.12",
     "jest": "^30.5.2",
     "jest-junit": "^17.0.0",
-    "typescript": "~5.9.3"
+    "typescript": "~6.0.3"
   },
   "//jest": "`backstage-cli repo test` splits this block in two: keys Jest accepts per project (`collectCoverageFrom`, `roots`, …) are forwarded to every workspace package and then overridden by that package's own `jest` block, while the rest (`coverageThreshold`, `coverageReporters`) stay global and are evaluated against the merged report. Per-package exclusions therefore live in each package's `package.json`, because their paths are relative to `<package>/src`. Jest validates the keys inside `jest`, so this note lives at the root instead.",
   "jest": {

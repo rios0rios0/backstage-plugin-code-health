@@ -763,6 +763,8 @@ The wire contract, and the pure functions both sides have to agree on.
 
 - **snake_case** for all file names
 - **No `any`** — use `unknown` with type narrowing
+- TypeScript **6.0**, the newest `@typescript-eslint` accepts. `7` replaces the compiler API that it
+  and `rollup-plugin-dts` call, so linting and building both fail under it
 - **BDD tests** with `// given`, `// when`, `// then` blocks
 - **No mock libraries.** Hand-rolled doubles in `test/doubles/`, builders in `test/builders/`
 - Material UI **v4** (`@material-ui/core`), matching `@backstage/core-components`
