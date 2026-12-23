@@ -1,0 +1,4 @@
+kind: 'Removed'
+body: 'removed React `17` from the peer range of the frontend package, which now asks for `^18.0.0`: `@backstage/frontend-plugin-api` accepts only `18`, and on Backstage `1.58` the plugin already crashed on `17`'
+breaking: true
+time: '2026-12-23T20:44:37.972516887Z'

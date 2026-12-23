@@ -69,8 +69,8 @@
   },
   "//peerDependencies": "`react-router-dom` spans both majors on purpose: the plugin never imports it, but every `@backstage/*` package it depends on peers on `^6.30.2`, so pinning `^7` alone would make a stock Backstage app report an unsatisfiable peer.",
   "peerDependencies": {
-    "react": "^17.0.0 || ^18.0.0",
-    "react-dom": "^17.0.0 || ^18.0.0",
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0",
     "react-router-dom": "^6.30.2 || ^7.0.0"
   },
   "devDependencies": {
