@@ -24,6 +24,13 @@ import {
   type ProductivityWeights,
 } from "../src/productivity_score";
 import { WakaTimeMetricsBuilder } from "./builders/wakatime_metrics_builder";
+import { WorkingTimeBuilder } from "./builders/working_time_builder";
+
+/**
+ * A window holding exactly one working day of a row that names none of its own,
+ * so a rate per working day reads as the plain figure.
+ */
+const ONE_WORKING_DAY = 7 / 5;
 
 const aContributor = (overrides: Partial<ContributorSummary> = {}): ContributorSummary => ({
   key: "vcs:jane",
@@ -142,7 +149,7 @@ const idsOf = (score: ReturnType<typeof computeProductivityScore>): string[] =>
   score.components.map((component) => component.id);
 
 describe("fleetReferenceOf", () => {
-  it("should take the mean daily rate of every relative component", () => {
+  it("should take the mean rate per working day of every relative component", () => {
     // given
     // The mean, not the maximum: against the top figure, one person having an
     // extraordinary month pushed everybody else down for reasons that had
@@ -153,12 +160,12 @@ describe("fleetReferenceOf", () => {
     ];
 
     // when
-    const reference = fleetReferenceOf(contributors, 10);
+    const reference = fleetReferenceOf(contributors, 14);
 
     // then
     expect(reference).toEqual({
-      days: 10,
-      // (3 + 12) / 2 people / 10 days
+      days: 14,
+      // (3 + 12) / 2 people / the 10 working days a fortnight holds
       commits: 0.75,
       pullRequestsMerged: 0.55,
       reviewsGiven: 0.4,
@@ -179,7 +186,7 @@ describe("fleetReferenceOf", () => {
     ];
 
     // when
-    const reference = fleetReferenceOf(contributors, 1);
+    const reference = fleetReferenceOf(contributors, ONE_WORKING_DAY);
 
     // then
     // Each unit averages over its own rows alone, so the single lines row is
@@ -210,7 +217,7 @@ describe("fleetReferenceOf", () => {
     ];
 
     // when
-    const reference = fleetReferenceOf(contributors, 1);
+    const reference = fleetReferenceOf(contributors, ONE_WORKING_DAY);
 
     // then
     // Two measured rows, not three: (7200 + 1800) / 2, not / 3.
@@ -238,7 +245,7 @@ describe("fleetReferenceOf", () => {
     ];
 
     // when
-    const reference = fleetReferenceOf(contributors, 1);
+    const reference = fleetReferenceOf(contributors, ONE_WORKING_DAY);
 
     // then
     expect(reference.commits).toBe(10);
@@ -257,7 +264,7 @@ describe("fleetReferenceOf", () => {
     ];
 
     // when
-    const reference = fleetReferenceOf(contributors, 1);
+    const reference = fleetReferenceOf(contributors, ONE_WORKING_DAY);
 
     // then
     expect(reference.commits).toBe(5);
@@ -275,7 +282,113 @@ describe("fleetReferenceOf", () => {
 
     // then
     expect(Number.isFinite(reference.commits)).toBe(true);
-    expect(reference.commits).toBe(24);
+    expect(reference.commits).toBeCloseTo(24 * ONE_WORKING_DAY, 10);
+  });
+
+  it("should weigh everybody by the days they were expected to work", () => {
+    // given
+    // A month at two commits a day, beside somebody in for one day of it who
+    // made ten. Averaging the two rates says the team makes six a day, and
+    // puts everybody who worked the whole month well below their own team.
+    const steady = aContributor({ commits: 40 });
+    const oneDayIn = aContributor({ key: "vcs:sam", commits: 10 });
+    const contributors = [
+      { ...steady, workingTime: WorkingTimeBuilder.of(steady).withWeekdays(20).build() },
+      {
+        ...oneDayIn,
+        workingTime: WorkingTimeBuilder.of(oneDayIn).withWeekdays(20).withLeaveDays(19).build(),
+      },
+    ];
+
+    // when
+    const reference = fleetReferenceOf(contributors, 28);
+
+    // then
+    expect(reference.commits).toBeCloseTo(50 / 21, 10);
+  });
+
+  it("should not let somebody away for the whole window lower the average", () => {
+    // given
+    const present = aContributor({ commits: 40, reviewsGiven: 20 });
+    const away = aContributor({
+      key: "vcs:sam",
+      commits: 0,
+      pullRequestsMerged: 0,
+      reviewsGiven: 0,
+      linesOfCode: 0,
+    });
+    const working = {
+      ...present,
+      workingTime: WorkingTimeBuilder.of(present).withWeekdays(20).build(),
+    };
+    const onLeave = {
+      ...away,
+      workingTime: WorkingTimeBuilder.of(away).withWeekdays(20).withLeaveDays(20).build(),
+    };
+
+    // when
+    const withThem = fleetReferenceOf([working, onLeave], 28);
+    const without = fleetReferenceOf([working], 28);
+
+    // then
+    expect(withThem).toEqual(without);
+    expect(withThem.commits).toBe(2);
+  });
+
+  it("should average what is held against the working days, not what a swapped weekend added", () => {
+    // given
+    const summary = aContributor({
+      commits: 12,
+      pullRequestsMerged: 5,
+      reviewsGiven: 8,
+      churnUnit: "files",
+      changedFiles: 50,
+      wakaTimeMetrics: wakaTime(40_000),
+      jiraMetrics: jira({ issuesResolved: 6 }),
+    });
+    const workingTime = WorkingTimeBuilder.of(summary)
+      .withWeekdays(5)
+      .withCounted({
+        commits: 10,
+        pullRequestsMerged: 4,
+        reviewsGiven: 6,
+        changedFiles: 45,
+        codingSeconds: 36_000,
+        issuesResolved: 5,
+      })
+      .build();
+
+    // when
+    const reference = fleetReferenceOf([{ ...summary, workingTime }], 7);
+
+    // then
+    expect(reference).toEqual({
+      days: 7,
+      commits: 2,
+      pullRequestsMerged: 0.8,
+      reviewsGiven: 1.2,
+      linesOfCode: 0,
+      changedFiles: 9,
+      codingSeconds: 7200,
+      issuesResolved: 1,
+      documentationContributions: 0,
+    });
+  });
+
+  it("should average documentation over the working days of Confluence's own window", () => {
+    // given
+    // Twelve pages over sixty working days, whatever the reader picked.
+    const summary = aContributor({ confluenceMetrics: confluence({ pagesCreated: 12 }) });
+    const workingTime = WorkingTimeBuilder.of(summary)
+      .withWeekdays(5)
+      .withDocumentationDays(60)
+      .build();
+
+    // when
+    const reference = fleetReferenceOf([{ ...summary, workingTime }], 7);
+
+    // then
+    expect(reference.documentationContributions).toBe(0.2);
   });
 
   it("should be empty for nobody", () => {
@@ -398,12 +511,12 @@ describe("computeProductivityScore", () => {
 
   it("should not let a component's sentence contradict the share it explains", () => {
     // given
-    // Thirty reviews over a thirty-day window against a fleet mean of half a
+    // Twenty reviews over twenty working days against a fleet mean of half a
     // day. The two halves used to pick their own period, so the detail read
-    // "1 review a day against the team's average of 3.5 reviews a week" —
+    // "1 review a day against the team's average of 2.5 reviews a week" —
     // well behind the team — beside a normalized score of full marks.
-    const contributor = aContributor({ reviewsGiven: 30 });
-    const reference = { ...EMPTY_FLEET_REFERENCE, days: 30, reviewsGiven: 0.5 };
+    const contributor = aContributor({ reviewsGiven: 20 });
+    const reference = { ...EMPTY_FLEET_REFERENCE, days: 28, reviewsGiven: 0.5 };
 
     // when
     const score = computeProductivityScore(contributor, reference);
@@ -411,9 +524,9 @@ describe("computeProductivityScore", () => {
 
     // then
     expect(reviews?.normalized).toBe(1);
-    // Seven a week against three and a half: the twice-the-team the score says.
+    // Five a week against two and a half: the twice-the-team the score says.
     expect(reviews?.detail).toBe(
-      "7 reviews a week against the team's average of 3.5 reviews a week",
+      "5 reviews a week against the team's average of 2.5 reviews a week",
     );
   });
 
@@ -460,7 +573,14 @@ describe("computeProductivityScore", () => {
   it("should read output as a rate against twice the team's average rate", () => {
     // given
     const contributor = aContributor({ commits: 5, pullRequestsMerged: 1, reviewsGiven: 0 });
-    const reference = { ...EMPTY_FLEET_REFERENCE, commits: 20, pullRequestsMerged: 4, reviewsGiven: 8, linesOfCode: 800 };
+    const reference = {
+      ...EMPTY_FLEET_REFERENCE,
+      days: ONE_WORKING_DAY,
+      commits: 20,
+      pullRequestsMerged: 4,
+      reviewsGiven: 8,
+      linesOfCode: 800,
+    };
 
     // when
     const score = computeProductivityScore(contributor, reference);
@@ -470,7 +590,7 @@ describe("computeProductivityScore", () => {
     expect(componentById(score, "commits")).toMatchObject({
       value: 5,
       normalized: 0.125,
-      detail: "5 commits a day against the team's average of 20 commits a day",
+      detail: "5 commits a working day against the team's average of 20 commits a working day",
     });
     expect(componentById(score, "reviewsGiven")).toMatchObject({ value: 0, normalized: 0 });
     expect(componentById(score, "churn")?.normalized).toBe(0.25);
@@ -495,7 +615,13 @@ describe("computeProductivityScore", () => {
   it("should compare file churn with file churn", () => {
     // given
     const contributor = aContributor({ churnUnit: "files", changedFiles: 15, linesOfCode: 0 });
-    const reference = { ...EMPTY_FLEET_REFERENCE, commits: 10, changedFiles: 30, linesOfCode: 5000 };
+    const reference = {
+      ...EMPTY_FLEET_REFERENCE,
+      days: ONE_WORKING_DAY,
+      commits: 10,
+      changedFiles: 30,
+      linesOfCode: 5000,
+    };
 
     // when
     const score = computeProductivityScore(contributor, reference);
@@ -504,7 +630,8 @@ describe("computeProductivityScore", () => {
     expect(componentById(score, "churn")).toMatchObject({
       value: 15,
       normalized: 0.25,
-      detail: "15 changed files a day against the team's average of 30 changed files a day",
+      detail:
+        "15 changed files a working day against the team's average of 30 changed files a working day",
     });
   });
 
@@ -563,7 +690,12 @@ describe("computeProductivityScore", () => {
       churnUnit: "files",
       churnScope: { measured: 1, unmeasured: 17 },
     });
-    const reference = { ...EMPTY_FLEET_REFERENCE, commits: 18, changedFiles: 30 };
+    const reference = {
+      ...EMPTY_FLEET_REFERENCE,
+      days: ONE_WORKING_DAY,
+      commits: 18,
+      changedFiles: 30,
+    };
 
     // when
     const score = computeProductivityScore(contributor, reference);
@@ -576,7 +708,7 @@ describe("computeProductivityScore", () => {
       value: 15,
       normalized: 0.25,
       detail:
-        "15 changed files a day against the team's average of 30 changed files a day, over the 1 of 18 commits that carried a figure",
+        "15 changed files a working day against the team's average of 30 changed files a working day, over the 1 of 18 commits that carried a figure",
     });
   });
 
@@ -830,7 +962,7 @@ describe("computeProductivityScore", () => {
   it("should read coding time as a rate against the team's average", () => {
     // given
     const contributor = aContributor({ wakaTimeMetrics: wakaTime(5400) });
-    const reference = { ...fleetReferenceOf([contributor], 1), codingSeconds: 9000 };
+    const reference = { ...fleetReferenceOf([contributor], ONE_WORKING_DAY), codingSeconds: 9000 };
 
     // when
     const score = computeProductivityScore(contributor, reference, WAKATIME_ONLY);
@@ -839,7 +971,7 @@ describe("computeProductivityScore", () => {
     expect(componentById(score, "codingTime")).toMatchObject({
       value: 5400,
       normalized: 0.3,
-      detail: "1h 30m a day against the team's average of 2h 30m a day",
+      detail: "1h 30m a working day against the team's average of 2h 30m a working day",
     });
   });
 
@@ -884,7 +1016,7 @@ describe("computeProductivityScore", () => {
   it("should read resolved tickets as a rate against the team's average", () => {
     // given
     const contributor = aContributor({ jiraMetrics: jira({ issuesResolved: 3 }) });
-    const reference = { ...fleetReferenceOf([contributor], 1), issuesResolved: 6 };
+    const reference = { ...fleetReferenceOf([contributor], ONE_WORKING_DAY), issuesResolved: 6 };
 
     // when
     const score = computeProductivityScore(contributor, reference, JIRA_ONLY);
@@ -893,7 +1025,8 @@ describe("computeProductivityScore", () => {
     expect(componentById(score, "ticketsResolved")).toMatchObject({
       value: 3,
       normalized: 0.25,
-      detail: "3 resolved tickets a day against the team's average of 6 resolved tickets a day",
+      detail:
+        "3 resolved tickets a working day against the team's average of 6 resolved tickets a working day",
     });
   });
 
@@ -1005,7 +1138,10 @@ describe("computeProductivityScore", () => {
     const contributor = aContributor({
       confluenceMetrics: confluence({ pagesCreated: 2, commentsWritten: 3 }),
     });
-    const reference = { ...fleetReferenceOf([contributor], 1), documentationContributions: 10 };
+    const reference = {
+      ...fleetReferenceOf([contributor], ONE_WORKING_DAY),
+      documentationContributions: 10,
+    };
 
     // when
     const score = computeProductivityScore(contributor, reference, CONFLUENCE_ONLY);
@@ -1015,7 +1151,7 @@ describe("computeProductivityScore", () => {
       value: 5,
       normalized: 0.25,
       detail:
-        "5 Confluence contributions against the team's average of 10 over Confluence's trailing window, not the range picked",
+        "5 Confluence contributions against the team's average of 10 for as many working days, over Confluence's trailing window, not the range picked",
     });
   });
 
@@ -1075,6 +1211,315 @@ describe("computeProductivityScore", () => {
     // they resolved came back, which is full marks whoever else is on the team.
     expect(componentById(score, "reopened")?.normalized).toBe(1);
     expect(score.evidence).toBe(1);
+  });
+});
+
+describe("computeProductivityScore over working days", () => {
+  /** Four weeks of twenty working days, at a pace of its own. */
+  const month = (overrides: Partial<ContributorSummary> = {}): ContributorSummary => {
+    const summary = aContributor({
+      commits: 40,
+      pullRequestsMerged: 10,
+      reviewsGiven: 20,
+      linesOfCode: 2000,
+      ...overrides,
+    });
+    return { ...summary, workingTime: WorkingTimeBuilder.of(summary).withWeekdays(20).build() };
+  };
+
+  it("should score somebody back from a fortnight of leave like a colleague at the same pace", () => {
+    // given
+    // The report this exists for: half the month away, half the output, and a
+    // score that said they had worked half as hard.
+    const present = month();
+    const half = aContributor({
+      key: "vcs:sam",
+      commits: 20,
+      pullRequestsMerged: 5,
+      reviewsGiven: 10,
+      linesOfCode: 1000,
+    });
+    const away = {
+      ...half,
+      workingTime: WorkingTimeBuilder.of(half).withWeekdays(20).withLeaveDays(10).build(),
+    };
+    const reference = fleetReferenceOf([present, away], 28);
+
+    // when
+    const presentScore = computeProductivityScore(present, reference);
+    const awayScore = computeProductivityScore(away, reference);
+
+    // then
+    expect(awayScore.value).toBe(presentScore.value);
+    expect(componentById(awayScore, "commits")?.normalized).toBe(0.5);
+    // The figure stays the total the table prints. Only the rate is per day.
+    expect(componentById(awayScore, "commits")).toMatchObject({
+      value: 20,
+      detail: "2 commits a working day against the team's average of 2 commits a working day",
+    });
+  });
+
+  it("should raise the rate for a weekend worked on top of a full week", () => {
+    // given
+    const regular = month();
+    const extra = aContributor({
+      key: "vcs:sam",
+      commits: 48,
+      pullRequestsMerged: 10,
+      reviewsGiven: 20,
+      linesOfCode: 2000,
+    });
+    const reference = fleetReferenceOf([regular], 28);
+
+    // when
+    const score = computeProductivityScore(
+      {
+        ...extra,
+        workingTime: WorkingTimeBuilder.of(extra).withWeekdays(20).withExtraDaysCounted(2).build(),
+      },
+      reference,
+    );
+
+    // then
+    // Eight more commits and not one more day to divide them by.
+    expect(componentById(score, "commits")).toMatchObject({
+      normalized: 0.6,
+      detail: "2.4 commits a working day against the team's average of 2 commits a working day",
+    });
+  });
+
+  it("should leave out a weekend that stood in for a weekday, and say so", () => {
+    // given
+    const regular = month();
+    const swapped = aContributor({
+      key: "vcs:sam",
+      commits: 40,
+      pullRequestsMerged: 10,
+      reviewsGiven: 20,
+      linesOfCode: 2000,
+    });
+    const reference = fleetReferenceOf([regular], 28);
+
+    // when
+    const score = computeProductivityScore(
+      {
+        ...swapped,
+        workingTime: WorkingTimeBuilder.of(swapped)
+          .withWeekdays(20)
+          .withExtraDaysLeftOut(1)
+          .withCounted({ commits: 36 })
+          .build(),
+      },
+      reference,
+    );
+
+    // then
+    expect(componentById(score, "commits")).toMatchObject({
+      value: 40,
+      normalized: 0.45,
+      detail:
+        "1.8 commits a working day against the team's average of 2 commits a working day, leaving out work done on days off",
+    });
+    expect(componentById(score, "reviewsGiven")?.detail).not.toContain("leaving out");
+  });
+
+  it("should say the same of coding time and churn", () => {
+    // given
+    const summary = aContributor({
+      churnUnit: "files",
+      changedFiles: 50,
+      churnScope: { measured: 12, unmeasured: 3 },
+      wakaTimeMetrics: wakaTime(40 * 3600),
+    });
+    const contributor = {
+      ...summary,
+      workingTime: WorkingTimeBuilder.of(summary)
+        .withWeekdays(5)
+        .withCounted({
+          changedFiles: 40,
+          churnScope: { measured: 10, unmeasured: 1 },
+          codingSeconds: 35 * 3600,
+        })
+        .build(),
+    };
+
+    // when
+    const score = computeProductivityScore(
+      contributor,
+      fleetReferenceOf([contributor], 7),
+      WAKATIME_ONLY,
+    );
+
+    // then
+    expect(componentById(score, "codingTime")).toMatchObject({
+      value: 40 * 3600,
+      detail:
+        "7h a working day against the team's average of 7h a working day, leaving out work done on days off",
+    });
+    // The scope is that of the commits the rate was taken of.
+    expect(componentById(score, "churn")).toMatchObject({
+      value: 50,
+      detail:
+        "8 changed files a working day against the team's average of 8 changed files a working day, over the 10 of 11 commits that carried a figure, leaving out work done on days off",
+    });
+  });
+
+  it("should give no score to somebody with no working day in the window", () => {
+    // given
+    // A month of leave, and a pipeline a colleague's merge started. Without
+    // the rule the whole score is that one run.
+    const present = month();
+    const onLeave = aContributor({
+      key: "vcs:sam",
+      commits: 0,
+      pullRequestsMerged: 0,
+      reviewsGiven: 0,
+      churnUnit: "none",
+      churnScope: { measured: 0, unmeasured: 0 },
+      pipelineRunsSucceeded: 1,
+      pipelineRunsFailed: 0,
+      pipelineSuccessRate: 100,
+      wakaTimeMetrics: wakaTime(0),
+      jiraMetrics: jira(),
+      confluenceMetrics: confluence({ pagesCreated: 1 }),
+    });
+    const contributor = {
+      ...onLeave,
+      workingTime: WorkingTimeBuilder.of(onLeave)
+        .withWeekdays(20)
+        .withLeaveDays(20)
+        .withDocumentationDays(0)
+        .build(),
+    };
+
+    // when
+    const score = computeProductivityScore(
+      contributor,
+      fleetReferenceOf([present, contributor], 28),
+      EVERYTHING,
+    );
+
+    // then
+    expect(score.value).toBeNull();
+    for (const id of [
+      "commits",
+      "pullRequestsMerged",
+      "churn",
+      "reviewsGiven",
+      "codingTime",
+      "ticketsResolved",
+    ]) {
+      expect(componentById(score, id)).toMatchObject({
+        normalized: null,
+        detail: "no working day in this window",
+      });
+    }
+    expect(componentById(score, "documentation")).toMatchObject({
+      normalized: null,
+      detail: "no working day in Confluence's trailing window",
+    });
+    expect(componentById(score, "pipelineSuccessRate")?.normalized).toBe(1);
+  });
+
+  it("should not grade a weekend on its own", () => {
+    // given
+    // The range is one Sunday and somebody committed on it. There is no
+    // working day to read it against, so there is no rate and no score.
+    const summary = aContributor({ commits: 9 });
+    const contributor = {
+      ...summary,
+      workingTime: WorkingTimeBuilder.of(summary).withWeekdays(0).withExtraDaysCounted(1).build(),
+    };
+
+    // when
+    const score = computeProductivityScore(contributor, fleetReferenceOf([contributor], 1));
+
+    // then
+    expect(score.value).toBeNull();
+    expect(componentById(score, "commits")).toMatchObject({
+      normalized: null,
+      detail: "no working day in this window",
+    });
+  });
+
+  it("should still name an unlinked account before the missing working days", () => {
+    // given
+    // The one cause of a missing figure somebody can go and fix comes first.
+    const summary = aContributor();
+    const contributor = {
+      ...summary,
+      workingTime: WorkingTimeBuilder.of(summary).withWeekdays(20).withLeaveDays(20).build(),
+    };
+
+    // when
+    const score = computeProductivityScore(
+      contributor,
+      fleetReferenceOf([month(), contributor], 28),
+      EVERYTHING,
+    );
+
+    // then
+    expect(componentById(score, "codingTime")?.detail).toBe(
+      "no WakaTime account is linked to this person",
+    );
+    expect(componentById(score, "ticketsResolved")?.detail).toBe(
+      "no Jira account is linked to this person",
+    );
+    expect(componentById(score, "documentation")?.detail).toBe(
+      "no Confluence account is linked to this person",
+    );
+  });
+
+  it("should read documentation against as many working days as the person had", () => {
+    // given
+    // Both write a page every ten working days. One of them was away for half
+    // of Confluence's window, and used to read as writing half as much.
+    const writer = aContributor({ confluenceMetrics: confluence({ pagesCreated: 6 }) });
+    const awayWriter = aContributor({
+      key: "vcs:sam",
+      confluenceMetrics: confluence({ pagesCreated: 3 }),
+    });
+    const rows = [
+      {
+        ...writer,
+        workingTime: WorkingTimeBuilder.of(writer).withDocumentationDays(60).build(),
+      },
+      {
+        ...awayWriter,
+        workingTime: WorkingTimeBuilder.of(awayWriter).withDocumentationDays(30).build(),
+      },
+    ];
+    const reference = fleetReferenceOf(rows, 28);
+
+    // when
+    const [score, awayScore] = rows.map((row) =>
+      computeProductivityScore(row, reference, CONFLUENCE_ONLY),
+    );
+
+    // then
+    expect(componentById(score, "documentation")?.normalized).toBe(0.5);
+    expect(componentById(awayScore, "documentation")).toMatchObject({
+      value: 3,
+      normalized: 0.5,
+      detail:
+        "3 Confluence contributions against the team's average of 3 for as many working days, over Confluence's trailing window, not the range picked",
+    });
+  });
+
+  it("should score a row from an older backend as it always did", () => {
+    // given
+    // No working time on any row: everybody is divided by the same days, and
+    // the share each of them reaches does not depend on which days those are.
+    const rows = [aContributor({ commits: 10 }), aContributor({ key: "vcs:sam", commits: 30 })];
+
+    // when
+    const [below, above] = rows.map((row) =>
+      computeProductivityScore(row, fleetReferenceOf(rows, 30)),
+    );
+
+    // then
+    expect(componentById(below, "commits")?.normalized).toBe(0.25);
+    expect(componentById(above, "commits")?.normalized).toBe(0.75);
   });
 });
 

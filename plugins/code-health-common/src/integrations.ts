@@ -9,24 +9,35 @@
  * declared capability rather than something inferred from whether any row
  * happens to carry a value.
  */
-export type IntegrationId = "wakatime" | "jira" | "confluence" | "claude";
+export type IntegrationId = "wakatime" | "jira" | "confluence" | "claude" | "bamboohr";
 
-export const INTEGRATION_IDS: readonly IntegrationId[] = ["wakatime", "jira", "confluence", "claude"];
+export const INTEGRATION_IDS: readonly IntegrationId[] = [
+  "wakatime",
+  "jira",
+  "confluence",
+  "claude",
+  "bamboohr",
+];
 
 export const isIntegrationId = (value: unknown): value is IntegrationId =>
   typeof value === "string" && (INTEGRATION_IDS as readonly string[]).includes(value);
 
 /** Which integrations the backend was configured with. */
-export type IntegrationCapabilities = Readonly<Record<Exclude<IntegrationId, "claude">, boolean> & {
-  /** Absent on older backends, which means disabled. */
-  claude?: boolean;
-}>;
+export type IntegrationCapabilities = Readonly<
+  Record<Exclude<IntegrationId, "claude" | "bamboohr">, boolean> & {
+    /** Absent on older backends, which means disabled. */
+    claude?: boolean;
+    /** Absent on older backends, which means disabled. */
+    bamboohr?: boolean;
+  }
+>;
 
 export const NO_INTEGRATIONS: IntegrationCapabilities = {
   wakatime: false,
   jira: false,
   confluence: false,
   claude: false,
+  bamboohr: false,
 };
 
 /**

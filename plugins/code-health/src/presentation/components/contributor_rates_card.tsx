@@ -20,8 +20,8 @@ import {
   formatCount,
   formatDuration,
   formatRate,
-  RATE_PERIODS,
   windowDaysOf,
+  WORKING_RATE_PERIODS,
 } from "@rios0rios0/backstage-plugin-code-health-common";
 import { RateDelta, RateFigure } from "./rate_comparison";
 
@@ -131,8 +131,18 @@ export const ContributorRatesCard = ({
   fleet,
 }: ContributorRatesCardProps) => {
   const classes = useStyles();
-  const days = windowDaysOf(window);
-  const rates = contributorRatesOf(summary, days);
+  const rates = contributorRatesOf(summary, windowDaysOf(window));
+
+  if (rates === null) {
+    return (
+      <InfoCard title="Averages">
+        <Typography variant="body2" color="textSecondary">
+          No working day falls in this range, so there is nothing to average over.
+        </Typography>
+      </InfoCard>
+    );
+  }
+
   const team = fleet === null ? null : fleetContributorRatesOf(fleet, summary.churnUnit);
   const rows = rowsFor(rates, capabilities);
 
@@ -148,7 +158,7 @@ export const ContributorRatesCard = ({
   return (
     <InfoCard title="Averages">
       <Typography variant="body2" color="textSecondary">
-        The same totals divided by the {formatRate(days)} days this range spans, with the
+        The same totals divided by the {formatRate(rates.workingDays)} working days of this range, with the
         team&apos;s average under each figure. The productivity score reads these rates, each
         against the team&apos;s average rate for the same period. The divisor is the range,
         not the days this person was active, so leave or a mid-range start lowers every
@@ -160,7 +170,7 @@ export const ContributorRatesCard = ({
           <TableHead>
             <TableRow>
               <TableCell className={classes.headerCell}>Measure</TableCell>
-              {Object.values(RATE_PERIODS).map((period) => (
+              {Object.values(WORKING_RATE_PERIODS).map((period) => (
                 <TableCell key={period.id} className={classes.headerCell} align="right">
                   {period.label}
                 </TableCell>

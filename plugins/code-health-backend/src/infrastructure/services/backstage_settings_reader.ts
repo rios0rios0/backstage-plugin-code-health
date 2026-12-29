@@ -5,6 +5,11 @@ import {
 } from "@backstage/backend-plugin-api";
 import { parseEntityRef, stringifyEntityRef } from "@backstage/catalog-model";
 import type { Config } from "@backstage/config";
+import { IANAZone } from "luxon";
+import {
+  DEFAULT_BAMBOOHR_REQUEST_BUDGET_PER_RUN,
+  type BambooHrSettings,
+} from "../../domain/entities/bamboohr_settings";
 import type { ConfluenceSettings } from "../../domain/entities/confluence_settings";
 import {
   DEFAULT_CONFLUENCE_MAX_ANALYTICS_LOOKUPS,
@@ -35,6 +40,7 @@ import {
   DEFAULT_WAKATIME_BASE_URL,
   DEFAULT_WAKATIME_HISTORY_DAYS,
   DEFAULT_WAKATIME_REQUEST_BUDGET_PER_RUN,
+  DEFAULT_WORKING_TIME_ZONE,
   type CodeHealthSettings,
   type EntityFilter,
 } from "../../domain/entities/ingestion_settings";
@@ -110,6 +116,73 @@ const readConfluenceSettings = (config: Config | undefined): ConfluenceSettings 
   ),
 });
 
+const BAMBOOHR_HOST_SUFFIX = ".bamboohr.com";
+const BAMBOOHR_SUBDOMAIN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
+
+/**
+ * The company's BambooHR site, from its subdomain or from its address.
+ *
+ * Both are accepted because the address is what an operator has in front of
+ * them: `acme`, `acme.bamboohr.com` and `https://acme.bamboohr.com/` are one
+ * company. The site is rebuilt from the subdomain rather than used as typed,
+ * so the API key can only ever be sent to BambooHR.
+ */
+const readBambooHrSite = (
+  config: Config | undefined,
+  logger: LoggerService | undefined,
+): string | null => {
+  const entered = config?.getOptionalString("companyDomain")?.trim() ?? "";
+  if (entered === "") return null;
+
+  const [host = ""] = entered.toLowerCase().replace(/^https?:\/\//u, "").split("/");
+  const subdomain = host.endsWith(BAMBOOHR_HOST_SUFFIX)
+    ? host.slice(0, -BAMBOOHR_HOST_SUFFIX.length)
+    : host;
+  if (BAMBOOHR_SUBDOMAIN.test(subdomain)) return `https://${subdomain}${BAMBOOHR_HOST_SUFFIX}`;
+
+  logger?.warn(
+    `ignoring \`codeHealth.bambooHr.companyDomain\` ${entered}: it is not a BambooHR subdomain, ` +
+      "so holidays and leave are not collected",
+  );
+  return null;
+};
+
+const readBambooHrSettings = (
+  config: Config | undefined,
+  logger: LoggerService | undefined,
+): BambooHrSettings => ({
+  baseUrl: readBambooHrSite(config, logger),
+  apiKey: config?.getOptionalString("apiKey")?.trim() || null,
+  ignoredTimeOffTypes: readStringList(config, "ignoredTimeOffTypes").map((type) => type.trim()),
+  requestBudgetPerRun: readPositiveNumber(
+    config,
+    "requestBudgetPerRun",
+    DEFAULT_BAMBOOHR_REQUEST_BUDGET_PER_RUN,
+  ),
+});
+
+/**
+ * The zone people's days are read in.
+ *
+ * A name nobody recognises falls back to UTC with a warning rather than
+ * stopping the plugin: every figure is still right in UTC, and only the day a
+ * late evening belongs to moves.
+ */
+const readTimeZone = (
+  config: Config | undefined,
+  logger: LoggerService | undefined,
+): string => {
+  const entered = config?.getOptionalString("workingTime.timeZone")?.trim() ?? "";
+  if (entered === "") return DEFAULT_WORKING_TIME_ZONE;
+  if (IANAZone.isValidZone(entered)) return entered;
+
+  logger?.warn(
+    `ignoring \`codeHealth.workingTime.timeZone\` ${entered}: it is not an IANA time zone name, ` +
+      `so working days are read in ${DEFAULT_WORKING_TIME_ZONE}`,
+  );
+  return DEFAULT_WORKING_TIME_ZONE;
+};
+
 /**
  * The administrators, as full entity references.
  *
@@ -165,7 +238,8 @@ const readEntityFilters = (config: Config | undefined): readonly EntityFilter[] 
  * configured Backstage for GitHub or Azure DevOps configures nothing further.
  *
  * The logger is optional so this stays callable from a test that only cares
- * about the numbers; the only thing it reports is a malformed administrator.
+ * about the numbers; all it reports is a value that was read past because it
+ * is malformed.
  */
 export const readCodeHealthSettings = (
   rootConfig: Config,
@@ -177,6 +251,8 @@ export const readCodeHealthSettings = (
 
   return {
     administrators: readAdministrators(config, logger),
+    bambooHr: readBambooHrSettings(config?.getOptionalConfig("bambooHr"), logger),
+    workingTime: { timeZone: readTimeZone(config, logger) },
     claude: {
       enabled: config?.getOptionalBoolean("claude.enabled") ?? false,
       apiKey: config?.getOptionalString("claude.apiKey")?.trim() || null,

@@ -4,8 +4,8 @@
  * Repository credentials are deliberately absent: the plugin authenticates to
  * GitHub and Azure DevOps through the host application's existing
  * `integrations` configuration, so there is no second copy of a token to
- * rotate. The only secrets declared here are the WakaTime key and the Atlassian
- * token, neither of which has an `integrations` equivalent.
+ * rotate. The only secrets declared here belong to the optional integrations,
+ * none of which has an `integrations` equivalent.
  */
 export interface Config {
   codeHealth?: {
@@ -48,6 +48,74 @@ export interface Config {
      * @visibility backend
      */
     administrators?: string[];
+
+    workingTime?: {
+      /**
+       * IANA name of the time zone people's days are read in, such as
+       * `America/New_York`. Defaults to `UTC`.
+       *
+       * Weekends, holidays and leave come off the days a person's output is
+       * averaged over, so the plugin has to know which day a commit was made
+       * on. Read in UTC, a Friday evening in the Americas is already Saturday.
+       * One zone is used for everybody: set the one most of the team works in.
+       *
+       * It moves the days on a person's own page and behind the productivity
+       * score. Repositories, fleet charts and the ingestion stay in UTC.
+       *
+       * @visibility backend
+       */
+      timeZone?: string;
+    };
+
+    /**
+     * Company holidays and approved leave, read from BambooHR and taken off the
+     * days a person's output is averaged over. Switched on by setting both
+     * `companyDomain` and `apiKey`.
+     *
+     * Only the fact that somebody was away, and for how much of the day, is
+     * stored. The type of leave, its reason and its notes are not.
+     */
+    bambooHr?: {
+      /**
+       * The company's BambooHR subdomain, e.g. `acme` for
+       * `https://acme.bamboohr.com`. The whole address is accepted too.
+       *
+       * @visibility backend
+       */
+      companyDomain?: string;
+
+      /**
+       * BambooHR API key. Read only by the backend, never sent to a browser.
+       *
+       * The key sees what its owner sees. Someone who cannot see everybody's
+       * time off is answered with an empty list rather than an error, so make
+       * the key from an account that can see the whole company's time off and
+       * its holidays.
+       *
+       * @visibility secret
+       */
+      apiKey?: string;
+
+      /**
+       * Time-off types that are still working days, by the name BambooHR gives
+       * them, e.g. `Work from home`. Case is ignored. Empty by default, so
+       * every approved request counts as time away.
+       *
+       * @visibility backend
+       */
+      ignoredTimeOffTypes?: string[];
+
+      /**
+       * Requests one snapshot pass may spend on BambooHR. Defaults to 100, of
+       * which a company of a few hundred people needs about ten.
+       *
+       * An allowance of its own rather than a share of
+       * `ingestion.requestBudgetPerRun`.
+       *
+       * @visibility backend
+       */
+      requestBudgetPerRun?: number;
+    };
 
     catalog?: {
       /**

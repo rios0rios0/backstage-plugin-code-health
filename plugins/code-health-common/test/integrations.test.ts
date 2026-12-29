@@ -29,13 +29,19 @@ describe("isIntegrationId", () => {
 describe("parseIntegrationCapabilities", () => {
   it("should read the flags a backend reported", () => {
     // given
-    const body = { wakatime: true, jira: false, confluence: true };
+    const body = { wakatime: true, jira: false, confluence: true, bamboohr: true };
 
     // when
     const capabilities = parseIntegrationCapabilities(body);
 
     // then
-    expect(capabilities).toEqual({ wakatime: true, jira: false, confluence: true, claude: false });
+    expect(capabilities).toEqual({
+      wakatime: true,
+      jira: false,
+      confluence: true,
+      claude: false,
+      bamboohr: true,
+    });
   });
 
   it("should report an integration the backend never mentioned as disabled", () => {
@@ -48,7 +54,13 @@ describe("parseIntegrationCapabilities", () => {
     const capabilities = parseIntegrationCapabilities(body);
 
     // then
-    expect(capabilities).toEqual({ wakatime: true, jira: false, confluence: false, claude: false });
+    expect(capabilities).toEqual({
+      wakatime: true,
+      jira: false,
+      confluence: false,
+      claude: false,
+      bamboohr: false,
+    });
   });
 
   it("should treat a non-boolean flag as disabled", () => {

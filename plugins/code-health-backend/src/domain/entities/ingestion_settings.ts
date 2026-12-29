@@ -1,5 +1,6 @@
 import type { SchedulerServiceTaskScheduleDefinition } from "@backstage/backend-plugin-api";
 import type { IntegrationCapabilities } from "@rios0rios0/backstage-plugin-code-health-common";
+import { isBambooHrConfigured, type BambooHrSettings } from "./bamboohr_settings";
 import type { ConfluenceSettings } from "./confluence_settings";
 import type { JiraSettings } from "./jira_settings";
 import { isClaudeConfigured, type ClaudeSettings } from "./claude_settings";
@@ -100,7 +101,26 @@ export interface AtlassianSettings {
   readonly confluence: { readonly enabled: boolean; readonly spaceKeys: readonly string[] };
 }
 
+/**
+ * How a calendar is read for the days people were expected to work.
+ *
+ * Applies with or without an HR system configured, because weekends come off
+ * everybody's days either way.
+ */
+export interface WorkingTimeSettings {
+  /**
+   * IANA name of the zone a person's days begin and end in.
+   *
+   * One zone for everybody. It decides which day a commit belongs to, and so
+   * whether it was made on a weekend: read in UTC, a Friday evening in the
+   * Americas is already Saturday.
+   */
+  readonly timeZone: string;
+}
+
 export interface CodeHealthSettings {
+  readonly bambooHr: BambooHrSettings;
+  readonly workingTime: WorkingTimeSettings;
   readonly claude: ClaudeSettings;
   /**
    * Catalog entity references — users or groups — allowed to start the history
@@ -128,6 +148,8 @@ export interface CodeHealthSettings {
 }
 
 export const DEFAULT_ENTITY_FILTERS: readonly EntityFilter[] = [{ kind: "Component" }];
+
+export const DEFAULT_WORKING_TIME_ZONE = "UTC";
 
 export const DEFAULT_RETENTION_DAYS = 365;
 export const DEFAULT_BACKFILL_CHUNK = "P1D";
@@ -167,6 +189,7 @@ export const integrationCapabilitiesOf = (
   const atlassian = isAtlassianConfigured(settings.atlassian);
 
   return {
+    bamboohr: isBambooHrConfigured(settings.bambooHr),
     claude: isClaudeConfigured(settings.claude),
     wakatime: isWakaTimeConfigured(settings.wakaTime),
     jira: atlassian && settings.atlassian.jira.enabled,

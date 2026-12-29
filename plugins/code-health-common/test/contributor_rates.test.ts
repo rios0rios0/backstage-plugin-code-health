@@ -5,10 +5,11 @@ import {
   describeRatePair,
   formatRate,
   legibleRate,
-  RATE_PERIODS,
   windowDaysOf,
+  WORKING_RATE_PERIODS,
 } from "../src/contributor_rates";
 import { WakaTimeMetricsBuilder } from "./builders/wakatime_metrics_builder";
+import { WorkingTimeBuilder } from "./builders/working_time_builder";
 
 const aContributor = (overrides: Partial<ContributorSummary> = {}): ContributorSummary => ({
   key: "vcs:jane",
@@ -73,20 +74,21 @@ describe("windowDaysOf", () => {
 });
 
 describe("contributorRatesOf", () => {
-  it("should divide every total by the days the window spans", () => {
+  it("should divide every total by the working days of the person", () => {
     // given
-    // Seventy commits over seven days is ten a day, whatever range was picked.
+    // Seventy commits over a week of five working days is fourteen a day,
+    // whatever range was picked.
     const summary = aContributor();
 
     // when
     const rates = contributorRatesOf(summary, 7);
 
     // then
-    expect(rates.daily.commits).toBe(10);
-    expect(rates.daily.pullRequestsMerged).toBe(1);
-    expect(rates.daily.reviewsGiven).toBe(3);
-    expect(rates.daily.pipelineRuns).toBe(5);
-    expect(rates.windowDays).toBe(7);
+    expect(rates?.daily.commits).toBe(14);
+    expect(rates?.daily.pullRequestsMerged).toBe(1.4);
+    expect(rates?.daily.reviewsGiven).toBe(4.2);
+    expect(rates?.daily.pipelineRuns).toBe(7);
+    expect(rates?.workingDays).toBe(5);
   });
 
   it("should scale the same totals into weeks and months", () => {
@@ -97,8 +99,99 @@ describe("contributorRatesOf", () => {
     const rates = contributorRatesOf(summary, 7);
 
     // then
-    expect(rates.weekly.commits).toBe(70);
-    expect(rates.monthly.commits).toBeCloseTo(10 * RATE_PERIODS.monthly.days, 10);
+    // A week holds five working days and a mean month just under twenty-two,
+    // so somebody who was never away reads their own calendar totals back.
+    expect(rates?.weekly.commits).toBe(70);
+    expect(rates?.monthly.commits).toBeCloseTo((70 * 365.25) / 12 / 7, 10);
+  });
+
+  it("should read the same rate for a full month and for the half of one not spent on leave", () => {
+    // given
+    const month = aContributor({ commits: 60 });
+    const halfMonth = aContributor({ commits: 30 });
+
+    // when
+    const present = contributorRatesOf(
+      { ...month, workingTime: WorkingTimeBuilder.of(month).withWeekdays(20).build() },
+      28,
+    );
+    const away = contributorRatesOf(
+      {
+        ...halfMonth,
+        workingTime: WorkingTimeBuilder.of(halfMonth).withWeekdays(20).withLeaveDays(10).build(),
+      },
+      28,
+    );
+
+    // then
+    expect(away?.daily.commits).toBe(3);
+    expect(away?.daily.commits).toBe(present?.daily.commits);
+    expect(away?.monthly.commits).toBe(present?.monthly.commits);
+  });
+
+  it("should rate the output held against the working days, not everything on the row", () => {
+    // given
+    // Ten of the commits were made on a Saturday that stood in for a Friday.
+    const summary = aContributor({ commits: 70, churnUnit: "files", changedFiles: 90 });
+    const workingTime = WorkingTimeBuilder.of(summary)
+      .withWeekdays(5)
+      .withCounted({ commits: 60, changedFiles: 80 })
+      .build();
+
+    // when
+    const rates = contributorRatesOf({ ...summary, workingTime }, 7);
+
+    // then
+    expect(rates?.daily.commits).toBe(12);
+    expect(rates?.daily.churn).toBe(16);
+  });
+
+  it("should have no rate for a window that held no working day", () => {
+    // given
+    // A zero in every column would say they came in and did nothing.
+    const summary = aContributor();
+    const workingTime = WorkingTimeBuilder.of(summary).withWeekdays(5).withLeaveDays(5).build();
+
+    // when / then
+    expect(contributorRatesOf({ ...summary, workingTime }, 7)).toBeNull();
+  });
+
+  it("should rate documentation over the working days of Confluence's own window", () => {
+    // given
+    const summary = aContributor({
+      confluenceMetrics: {
+        window: { from: "2026-05-10", to: "2026-08-08" },
+        pagesCreated: 6,
+        pagesEdited: 0,
+        pageVersionsAuthored: 0,
+        blogPostsCreated: 0,
+        commentsWritten: 0,
+        attachmentsAdded: 0,
+        spaceKeys: [],
+        wordsAdded: null,
+        wordsRemoved: null,
+        volumeUnit: "none",
+        pagesMeasuredForVolume: 0,
+        pageViews: null,
+        pagesMeasuredForViews: 0,
+        analytics: "not-measured",
+      },
+    });
+    const time = WorkingTimeBuilder.of(summary).withWeekdays(5);
+
+    // when
+    const rates = contributorRatesOf(
+      { ...summary, workingTime: time.withDocumentationDays(60).build() },
+      7,
+    );
+    const awayThroughout = contributorRatesOf(
+      { ...summary, workingTime: time.withDocumentationDays(0).build() },
+      7,
+    );
+
+    // then
+    expect(rates?.daily.documentationContributions).toBe(0.1);
+    expect(awayThroughout?.daily.documentationContributions).toBeNull();
   });
 
   it("should take churn in whatever unit the provider reported", () => {
@@ -107,9 +200,9 @@ describe("contributorRatesOf", () => {
     const files = aContributor({ churnUnit: "files", changedFiles: 140, linesOfCode: 0 });
 
     // when / then
-    expect(contributorRatesOf(lines, 7).daily.churn).toBe(100);
-    expect(contributorRatesOf(files, 7).daily.churn).toBe(20);
-    expect(contributorRatesOf(lines, 7).churnUnit).toBe("lines");
+    expect(contributorRatesOf(lines, 7)?.daily.churn).toBe(140);
+    expect(contributorRatesOf(files, 7)?.daily.churn).toBe(28);
+    expect(contributorRatesOf(lines, 7)?.churnUnit).toBe("lines");
   });
 
   it("should leave an unmeasured figure null rather than rating it as zero", () => {
@@ -122,11 +215,11 @@ describe("contributorRatesOf", () => {
     const rates = contributorRatesOf(summary, 7);
 
     // then
-    expect(rates.daily.churn).toBeNull();
-    expect(rates.daily.codingSeconds).toBeNull();
-    expect(rates.daily.issuesResolved).toBeNull();
-    expect(rates.daily.documentationContributions).toBeNull();
-    expect(rates.monthly.churn).toBeNull();
+    expect(rates?.daily.churn).toBeNull();
+    expect(rates?.daily.codingSeconds).toBeNull();
+    expect(rates?.daily.issuesResolved).toBeNull();
+    expect(rates?.daily.documentationContributions).toBeNull();
+    expect(rates?.monthly.churn).toBeNull();
   });
 
   it("should rate the integration figures a row does carry", () => {
@@ -156,8 +249,8 @@ describe("contributorRatesOf", () => {
     const rates = contributorRatesOf(summary, 7);
 
     // then
-    expect(rates.daily.codingSeconds).toBe(1000);
-    expect(rates.daily.issuesResolved).toBe(2);
+    expect(rates?.daily.codingSeconds).toBe(1400);
+    expect(rates?.daily.issuesResolved).toBe(2.8);
   });
 
   it("should floor the window so a rate is never infinite", () => {
@@ -165,7 +258,7 @@ describe("contributorRatesOf", () => {
     const rates = contributorRatesOf(aContributor(), 0);
 
     // then
-    expect(Number.isFinite(rates.daily.commits)).toBe(true);
+    expect(Number.isFinite(rates?.daily.commits)).toBe(true);
   });
 });
 
@@ -207,7 +300,7 @@ describe("formatRate", () => {
 });
 
 describe("legibleRate", () => {
-  it("should leave a rate of one or more per day alone", () => {
+  it("should leave a rate of one or more a working day alone", () => {
     // given / when / then
     expect(legibleRate(2.5)).toEqual({ value: 2.5, period: "daily" });
     expect(legibleRate(0)).toEqual({ value: 0, period: "daily" });
@@ -215,16 +308,17 @@ describe("legibleRate", () => {
 
   it("should promote a rate nobody can picture to the period it reaches one in", () => {
     // given
-    // A team merging a pull request each a fortnight has a daily rate of 0.07.
+    // A team merging a pull request each a fortnight has a daily rate of 0.1.
 
     // when
     const weekly = legibleRate(0.5);
-    const monthly = legibleRate(0.07);
+    const monthly = legibleRate(0.1);
 
     // then
     expect(weekly.period).toBe("weekly");
-    expect(weekly.value).toBeCloseTo(3.5, 10);
+    expect(weekly.value).toBeCloseTo(2.5, 10);
     expect(monthly.period).toBe("monthly");
+    expect(monthly.value).toBeCloseTo(0.1 * WORKING_RATE_PERIODS.monthly.days, 10);
     expect(monthly.value).toBeGreaterThan(1);
   });
 });
@@ -232,23 +326,23 @@ describe("legibleRate", () => {
 describe("describeRate", () => {
   it("should say a rate in the period a reader recognises", () => {
     // given / when / then
-    expect(describeRate(5, "commit")).toBe("5 commits a day");
-    expect(describeRate(0.5, "review")).toBe("3.5 reviews a week");
+    expect(describeRate(5, "commit")).toBe("5 commits a working day");
+    expect(describeRate(0.5, "review")).toBe("2.5 reviews a week");
     expect(describeRate(0.02, "merged pull request")).toBe(
-      "0.61 merged pull requests a month",
+      "0.43 merged pull requests a month",
     );
   });
 
   it("should not pluralise exactly one of something", () => {
     // given / when / then
-    expect(describeRate(1, "commit")).toBe("1 commit a day");
+    expect(describeRate(1, "commit")).toBe("1 commit a working day");
   });
 });
 
 describe("describeRatePair", () => {
   it("should say both rates in one period even when they straddle one a day", () => {
     // given
-    // Thirty reviews over thirty days against a team average of half a day.
+    // Twenty reviews over twenty working days against a team average of half a day.
     // Said independently these land in different units, and the sentence then
     // reads as well behind the team beside a score of full marks.
 
@@ -257,8 +351,8 @@ describe("describeRatePair", () => {
 
     // then
     // Both in weeks, so the sentence reads as the twice-the-team it is.
-    expect(said.value).toBe("7 reviews a week");
-    expect(said.reference).toBe("3.5 reviews a week");
+    expect(said.value).toBe("5 reviews a week");
+    expect(said.reference).toBe("2.5 reviews a week");
   });
 
   it("should let the reference choose the period, not the person", () => {
@@ -271,10 +365,10 @@ describe("describeRatePair", () => {
     const quiet = describeRatePair(0.1, 0.5, "commit");
 
     // then
-    expect(busy.value).toBe("350 commits a week");
-    expect(busy.reference).toBe("3.5 commits a week");
-    expect(quiet.value).toBe("0.7 commits a week");
-    expect(quiet.reference).toBe("3.5 commits a week");
+    expect(busy.value).toBe("250 commits a week");
+    expect(busy.reference).toBe("2.5 commits a week");
+    expect(quiet.value).toBe("0.5 commits a week");
+    expect(quiet.reference).toBe("2.5 commits a week");
   });
 
   it("should keep both halves daily when the reference is a day or more", () => {
@@ -282,12 +376,12 @@ describe("describeRatePair", () => {
     const said = describeRatePair(4, 2, "commit");
 
     // then
-    expect(said.value).toBe("4 commits a day");
-    expect(said.reference).toBe("2 commits a day");
+    expect(said.value).toBe("4 commits a working day");
+    expect(said.reference).toBe("2 commits a working day");
   });
 
   it("should not pluralise exactly one of something", () => {
     // given / when / then
-    expect(describeRatePair(1, 3, "commit").value).toBe("1 commit a day");
+    expect(describeRatePair(1, 3, "commit").value).toBe("1 commit a working day");
   });
 });

@@ -2,11 +2,25 @@ import type { TimeWindow } from "./api";
 import { confluenceContributions } from "./confluence_metrics";
 import type { ChurnUnit, ContributorSummary } from "./contributor_summary";
 import { formatDecimal } from "./number_format";
+import {
+  countedOutputOf,
+  documentationDaysOf,
+  WEEKDAY_SHARE,
+  WEEKDAYS_PER_WEEK,
+  workingDaysOf,
+} from "./working_time";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
+/** The mean Gregorian month, so twelve of them add back up to a year. */
+const DAYS_PER_MONTH = 365.25 / 12;
+
 /**
- * The periods a total is averaged over.
+ * The periods a total is averaged over, in calendar days.
+ *
+ * For what goes on whether or not anybody is at work: a repository's activity
+ * and the tokens an account consumed. A person's output is read over
+ * {@link WORKING_RATE_PERIODS} instead.
  *
  * A month is the mean Gregorian month rather than thirty days, so twelve
  * monthly figures add back up to the yearly one instead of drifting five days
@@ -15,7 +29,22 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 export const RATE_PERIODS = {
   daily: { id: "daily", label: "Per day", days: 1 },
   weekly: { id: "weekly", label: "Per week", days: 7 },
-  monthly: { id: "monthly", label: "Per month", days: 365.25 / 12 },
+  monthly: { id: "monthly", label: "Per month", days: DAYS_PER_MONTH },
+} as const;
+
+/**
+ * The same periods in working days, which is what a person's output is averaged
+ * over: a day of work, a week holding five of them, and the working days of a
+ * mean month.
+ *
+ * A week and a month mean what they say on a calendar, so somebody who was
+ * never away reads the same weekly and monthly figures either way. Only the
+ * day changes meaning, and its label says so.
+ */
+export const WORKING_RATE_PERIODS = {
+  daily: { id: "daily", label: "Per working day", days: 1 },
+  weekly: { id: "weekly", label: "Per week", days: WEEKDAYS_PER_WEEK },
+  monthly: { id: "monthly", label: "Per month", days: DAYS_PER_MONTH * WEEKDAY_SHARE },
 } as const;
 
 export type RatePeriodId = keyof typeof RATE_PERIODS;
@@ -61,80 +90,106 @@ export interface ContributorRateSet {
  * Somebody's output as a rate, over each period a reader thinks in.
  *
  * A window total answers "how much in these three months", which is only
- * comparable against another three months. Dividing by the days the window
- * spans gives a figure that means the same thing whatever range is picked —
- * and it is what the productivity score reads, so the number on the card and
- * the number behind the score cannot disagree.
+ * comparable against another three months. Dividing by the days this person
+ * was expected to work in it gives a figure that means the same thing whatever
+ * range is picked — and it is what the productivity score reads, so the number
+ * on the card and the number behind the score cannot disagree.
  *
- * The denominator is the window, not the days the person was active, so these
- * are output per *elapsed* day rather than per working day: a fortnight of
- * leave inside the range lowers every figure here, and is meant to. Nothing in
- * this module corrects for tenure or absence.
+ * The denominator is the person's own working days: the weekdays the window
+ * holds, less the holidays and the approved leave the backend was told about.
+ * A fortnight of leave therefore lowers nothing here. It is not the days they
+ * were *active*, which would read one day worked and two commits made as twice
+ * as productive as a steady month, and it knows nothing about tenure: somebody
+ * who joined halfway through the range is still divided by all of it.
+ *
+ * What is divided is the output {@link countedOutputOf} says is held against
+ * those days, so a weekend worked on top of a full week raises the rate and a
+ * weekend that stood in for a missed weekday does not.
  *
  * `documentationContributions` is the exception the rest of the plugin already
  * makes for Confluence: it is stored per trailing window rather than per day,
- * so its rate is against Confluence's own window and not the range picked.
- * The card that renders it says so.
+ * so its rate is over the working days of Confluence's own window and not of
+ * the range picked. The Averages card leaves it out, and says so.
  */
 export interface ContributorRates {
-  readonly windowDays: number;
+  /** Working days the totals were divided by. */
+  readonly workingDays: number;
   readonly churnUnit: ChurnUnit;
   readonly daily: ContributorRateSet;
   readonly weekly: ContributorRateSet;
   readonly monthly: ContributorRateSet;
 }
 
-const churnTotalOf = (summary: ContributorSummary): number | null => {
-  if (summary.churnUnit === "lines") return summary.linesOfCode;
-  if (summary.churnUnit === "files") return summary.changedFiles;
+const churnTotalOf = (
+  churnUnit: ChurnUnit,
+  counted: { readonly linesOfCode: number; readonly changedFiles: number },
+): number | null => {
+  if (churnUnit === "lines") return counted.linesOfCode;
+  if (churnUnit === "files") return counted.changedFiles;
   return null;
 };
 
-/** Every total a rate can be taken of, before any division. */
-const totalsOf = (summary: ContributorSummary): ContributorRateSet => ({
-  commits: summary.commits,
-  pullRequestsOpened: summary.pullRequestsOpened,
-  pullRequestsMerged: summary.pullRequestsMerged,
-  reviewsGiven: summary.reviewsGiven,
-  churn: churnTotalOf(summary),
-  pipelineRuns: summary.pipelineRuns,
-  codingSeconds: summary.wakaTimeMetrics?.totalSeconds ?? null,
-  issuesResolved: summary.jiraMetrics?.issuesResolved ?? null,
+/** A figure per working day, null when it was never measured or had no day to be over. */
+const perDay = (total: number | null, days: number): number | null =>
+  total === null || days <= 0 ? null : total / days;
+
+/** Multiplies every figure of a set, leaving the ones nobody measured alone. */
+export const scaleRates = (rates: ContributorRateSet, factor: number): ContributorRateSet => ({
+  commits: rates.commits * factor,
+  pullRequestsOpened: rates.pullRequestsOpened * factor,
+  pullRequestsMerged: rates.pullRequestsMerged * factor,
+  reviewsGiven: rates.reviewsGiven * factor,
+  churn: rates.churn === null ? null : rates.churn * factor,
+  pipelineRuns: rates.pipelineRuns * factor,
+  codingSeconds: rates.codingSeconds === null ? null : rates.codingSeconds * factor,
+  issuesResolved: rates.issuesResolved === null ? null : rates.issuesResolved * factor,
   documentationContributions:
-    summary.confluenceMetrics === null
+    rates.documentationContributions === null
       ? null
-      : confluenceContributions(summary.confluenceMetrics),
+      : rates.documentationContributions * factor,
 });
 
-const scale = (totals: ContributorRateSet, factor: number): ContributorRateSet => ({
-  commits: totals.commits * factor,
-  pullRequestsOpened: totals.pullRequestsOpened * factor,
-  pullRequestsMerged: totals.pullRequestsMerged * factor,
-  reviewsGiven: totals.reviewsGiven * factor,
-  churn: totals.churn === null ? null : totals.churn * factor,
-  pipelineRuns: totals.pipelineRuns * factor,
-  codingSeconds: totals.codingSeconds === null ? null : totals.codingSeconds * factor,
-  issuesResolved: totals.issuesResolved === null ? null : totals.issuesResolved * factor,
-  documentationContributions:
-    totals.documentationContributions === null
-      ? null
-      : totals.documentationContributions * factor,
-});
-
-/** One person's output per day, per week and per month over a window. */
+/**
+ * One person's output per working day, per week and per month over a window, or
+ * null when the window held no working day of theirs.
+ *
+ * Null rather than a rate of zero: somebody away for the whole range, or a
+ * range that is one Sunday, has nothing to take an average over, and a column
+ * of zeros would say they came in and did nothing.
+ */
 export const contributorRatesOf = (
   summary: ContributorSummary,
   windowDays: number,
-): ContributorRates => {
-  const days = Math.max(windowDays, 1 / 24);
-  const totals = totalsOf(summary);
+): ContributorRates | null => {
+  const elapsed = Math.max(windowDays, 1 / 24);
+  const workingDays = workingDaysOf(summary, elapsed);
+  if (workingDays <= 0) return null;
+
+  const counted = countedOutputOf(summary);
+  const daily: ContributorRateSet = {
+    commits: counted.commits / workingDays,
+    pullRequestsOpened: counted.pullRequestsOpened / workingDays,
+    pullRequestsMerged: counted.pullRequestsMerged / workingDays,
+    reviewsGiven: counted.reviewsGiven / workingDays,
+    churn: perDay(churnTotalOf(summary.churnUnit, counted), workingDays),
+    pipelineRuns: counted.pipelineRuns / workingDays,
+    codingSeconds: perDay(counted.codingSeconds, workingDays),
+    issuesResolved: perDay(counted.issuesResolved, workingDays),
+    documentationContributions:
+      summary.confluenceMetrics === null
+        ? null
+        : perDay(
+            confluenceContributions(summary.confluenceMetrics),
+            documentationDaysOf(summary, elapsed),
+          ),
+  };
 
   return {
-    windowDays: days,
+    workingDays,
     churnUnit: summary.churnUnit,
-    daily: scale(totals, RATE_PERIODS.daily.days / days),
-    weekly: scale(totals, RATE_PERIODS.weekly.days / days),
-    monthly: scale(totals, RATE_PERIODS.monthly.days / days),
+    daily,
+    weekly: scaleRates(daily, WORKING_RATE_PERIODS.weekly.days),
+    monthly: scaleRates(daily, WORKING_RATE_PERIODS.monthly.days),
   };
 };
 
@@ -160,36 +215,36 @@ export const formatRate = (rate: number): string => {
 };
 
 /**
- * The period a rate reads most naturally in, and the rate in it.
+ * The period a rate per working day reads most naturally in, and the rate in it.
  *
- * A team merging a pull request each a fortnight has a daily rate of `0.07`,
+ * A team merging a pull request each a fortnight has a daily rate of `0.1`,
  * which is a number nobody can picture. Promoting it to the shortest period in
  * which it reaches one keeps every sentence in figures a person recognises,
  * and the period is named alongside so the two can never be confused.
  */
 export const legibleRate = (
-  perDay: number,
+  perWorkingDay: number,
 ): { readonly value: number; readonly period: RatePeriodId } => {
-  if (perDay >= 1 || perDay <= 0) return { value: perDay, period: "daily" };
-  const weekly = perDay * RATE_PERIODS.weekly.days;
+  if (perWorkingDay >= 1 || perWorkingDay <= 0) return { value: perWorkingDay, period: "daily" };
+  const weekly = perWorkingDay * WORKING_RATE_PERIODS.weekly.days;
   if (weekly >= 1) return { value: weekly, period: "weekly" };
-  return { value: perDay * RATE_PERIODS.monthly.days, period: "monthly" };
+  return { value: perWorkingDay * WORKING_RATE_PERIODS.monthly.days, period: "monthly" };
 };
 
 /** What each period is called in the middle of a sentence. */
 const PERIOD_SUFFIX: Readonly<Record<RatePeriodId, string>> = {
-  daily: "a day",
+  daily: "a working day",
   weekly: "a week",
   monthly: "a month",
 };
 
-/** A per-day rate expressed over a named period. */
-const rateIn = (perDay: number, period: RatePeriodId): number =>
-  perDay * RATE_PERIODS[period].days;
+/** A rate per working day expressed over a named period. */
+const rateIn = (perWorkingDay: number, period: RatePeriodId): number =>
+  perWorkingDay * WORKING_RATE_PERIODS[period].days;
 
-/** How a rate is said in a sentence: `0.8 commits a day`. */
-export const describeRate = (perDay: number, noun: string): string => {
-  const { value, period } = legibleRate(perDay);
+/** How a rate is said in a sentence: `1.2 commits a working day`. */
+export const describeRate = (perWorkingDay: number, noun: string): string => {
+  const { value, period } = legibleRate(perWorkingDay);
   return `${formatRate(value)} ${noun}${value === 1 ? "" : "s"} ${PERIOD_SUFFIX[period]}`;
 };
 
@@ -200,27 +255,27 @@ export const describeRate = (perDay: number, noun: string): string => {
  * expressed in it. Letting each half pick its own — which is what calling
  * {@link describeRate} twice does — puts them in different units whenever they
  * straddle one a day, and the sentence then reads as the opposite of the score
- * it is explaining: thirty reviews over thirty days against a team average of
- * half a day comes out as "1 review a day against the team's average of 3.5
- * reviews a week", which looks well behind the team beside a score of full
- * marks. Per-person means for merged pull requests and reviews sit below one a
- * day on most teams while an active contributor sits above it, so that straddle
- * is the common case rather than a corner.
+ * it is explaining: twenty reviews over twenty working days against a team
+ * average of half a day comes out as "1 review a working day against the team's
+ * average of 2.5 reviews a week", which looks well behind the team beside a
+ * score of full marks. Per-person means for merged pull requests and reviews
+ * sit below one a day on most teams while an active contributor sits above it,
+ * so that straddle is the common case rather than a corner.
  *
  * The reference is what chooses, not the person, so the unit does not jump
  * about from row to row as the figure being explained changes.
  */
 export const describeRatePair = (
-  perDay: number,
-  referencePerDay: number,
+  perWorkingDay: number,
+  referencePerWorkingDay: number,
   noun: string,
 ): { readonly value: string; readonly reference: string } => {
-  const { period } = legibleRate(referencePerDay);
+  const { period } = legibleRate(referencePerWorkingDay);
 
   const say = (rate: number): string => {
     const scaled = rateIn(rate, period);
     return `${formatRate(scaled)} ${noun}${scaled === 1 ? "" : "s"} ${PERIOD_SUFFIX[period]}`;
   };
 
-  return { value: say(perDay), reference: say(referencePerDay) };
+  return { value: say(perWorkingDay), reference: say(referencePerWorkingDay) };
 };

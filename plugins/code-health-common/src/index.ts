@@ -161,6 +161,7 @@ export {
   RATE_PERIOD_IDS,
   RATE_PERIODS,
   windowDaysOf,
+  WORKING_RATE_PERIODS,
 } from "./contributor_rates";
 export type {
   ContributorRates,
@@ -250,6 +251,7 @@ export {
   PRODUCTIVITY_COMPONENT_IDS,
   PRODUCTIVITY_COMPONENTS,
   productivityComponentsFor,
+  workingRate,
 } from "./productivity_score";
 export type {
   FleetReference,
@@ -304,6 +306,16 @@ export type {
   WakaTimeProjectMetrics,
   WakaTimeSeriesPoint,
 } from "./wakatime_metrics";
+
+export {
+  countedOutputOf,
+  describeExtraDays,
+  describeWorkingDays,
+  WEEKDAY_SHARE,
+  WEEKDAYS_PER_WEEK,
+  workingDaysOf,
+} from "./working_time";
+export type { ContributorWorkingTime, CountedOutput } from "./working_time";
 
 export { CI_STATES, isCIState } from "./workflow_status";
 export type { CIState, WorkflowStatus } from "./workflow_status";

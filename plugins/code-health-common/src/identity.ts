@@ -8,8 +8,18 @@ import type { ExclusionReason } from "./identity_exclusion";
  * them — an e-mail on Azure DevOps, a login on GitHub. The rest are the
  * accounts the optional integrations report, which are separate account systems
  * with separate keys.
+ *
+ * `bamboohr` is the one source that measures nobody. An employee record says
+ * when somebody was away, so it takes days off a row that other accounts put
+ * there and never makes a row of its own.
  */
-export type IdentitySource = "vcs" | "wakatime" | "jira" | "confluence" | "claude";
+export type IdentitySource =
+  | "vcs"
+  | "wakatime"
+  | "jira"
+  | "confluence"
+  | "claude"
+  | "bamboohr";
 
 export const IDENTITY_SOURCES: readonly IdentitySource[] = [
   "claude",
@@ -17,6 +27,7 @@ export const IDENTITY_SOURCES: readonly IdentitySource[] = [
   "wakatime",
   "jira",
   "confluence",
+  "bamboohr",
 ];
 
 export const isIdentitySource = (value: unknown): value is IdentitySource =>
@@ -29,6 +40,7 @@ export const IDENTITY_SOURCE_LABELS: Readonly<Record<IdentitySource, string>> = 
   wakatime: "WakaTime",
   jira: "Jira",
   confluence: "Confluence",
+  bamboohr: "BambooHR",
 };
 
 /**

@@ -16,21 +16,22 @@ import {
 } from "./score";
 import { SONAR_COVERAGE_TARGET } from "./sonar_metrics";
 import { formatDuration } from "./wakatime_metrics";
+import { countedOutputOf, documentationDaysOf, workingDaysOf } from "./working_time";
 
 /**
  * A person's productivity over a window, as one number with its workings.
  *
  * These figures are read as a measure of people, so what goes into the number
- * matters more than the number. Four rules decide it:
+ * matters more than the number. Five rules decide it:
  *
  * - **Output is a rate, measured against the fleet's average rate.** Commits,
  *   merged pull requests, churn and reviews — and, wherever the integration is
  *   configured, coding time, resolved tickets and documentation written — are
- *   divided by the days the window spans and read against the *mean* rate
- *   across the people measured in it, with twice that mean scoring full marks.
- *   A quiet month for the whole team is then a quiet month rather than
- *   everybody's failure, and there is no invented "forty commits is a good
- *   month" to argue with.
+ *   divided by the person's own working days and read against the *mean* rate
+ *   across the people measured in the window, with twice that mean scoring
+ *   full marks. A quiet month for the whole team is then a quiet month rather
+ *   than everybody's failure, and there is no invented "forty commits is a
+ *   good month" to argue with.
  *
  *   The mean, not the maximum. Against the top figure, one person having an
  *   extraordinary month pushed everybody else's score down for reasons that
@@ -40,19 +41,29 @@ import { formatDuration } from "./wakatime_metrics";
  *   the reference by a fraction of its own size instead of setting it outright.
  *
  *   A rate, not a total, so that every figure means the same thing whatever
- *   range was picked: "0.8 commits a day" is comparable with last quarter's
- *   reading, where "12 commits" is only comparable against another twelve
- *   weeks. The division cancels out of the comparison itself, so the score is
- *   the same number either way — what it buys is the wording and the Averages
- *   card, not a different result.
+ *   range was picked: "0.8 commits a working day" is comparable with last
+ *   quarter's reading, where "12 commits" is only comparable against another
+ *   twelve weeks.
+ * - **Nobody is measured on a day they were not expected to work.** Weekends,
+ *   company holidays and approved leave come off each person's own days, so a
+ *   fortnight away lowers no rate. Before they did, everybody was divided by
+ *   the same window, and a month of leave in a quarter took a third off
+ *   everything the person had done in the other two.
  *
- *   It does **not** correct for tenure or absence, and must not be described as
- *   though it did. Everybody is divided by the same window, so somebody who
- *   joined halfway through it carries half the total and half the rate, and
- *   scores half of a colleague who worked at the same pace throughout. Only a
- *   per-person denominator — the days that person was actually active — would
- *   remove that, and it brings its own distortion: one day worked and two
- *   commits made would read as twice as productive as a steady month.
+ *   The days are the ones a calendar and an HR system name, never the days
+ *   somebody was *active*. Dividing by those would read one day worked and two
+ *   commits made as twice as productive as a steady month. Tenure is not
+ *   corrected for either, and must not be described as though it were:
+ *   somebody who joined halfway through the window is still divided by all of
+ *   its working days.
+ *
+ *   Work done on a day off is counted on top, with no day added for it, but
+ *   only in a week whose working days were all worked. That makes a weekend
+ *   given to the team show, and stops a weekend that replaced a weekday from
+ *   reading as extra. {@link CountedOutput} carries the result.
+ *
+ *   Somebody with no working day in the window has no score, because there is
+ *   nothing to read their output against.
  * - **Reliability and quality are absolute.** A pipeline success rate, a
  *   quality gate, and the share of somebody's resolved tickets that stayed
  *   resolved mean the same thing whoever else is on the team.
@@ -76,13 +87,15 @@ import { formatDuration } from "./wakatime_metrics";
 export type ProductivityScore = Score;
 
 /**
- * The fleet's **mean daily rate** for each relative component, and the window
- * those rates were taken over.
+ * The fleet's **mean rate per working day** for each relative component, and
+ * the window those rates were taken over.
  *
  * A mean rather than a maximum, and per day rather than per window — see the
- * reasoning on {@link ProductivityScore}. `days` travels with the figures
- * because every sentence the score produces is phrased as a rate, and a rate
- * separated from the period it was taken over is a number nobody can check.
+ * reasoning on {@link ProductivityScore}. It is everybody's output over
+ * everybody's working days rather than the average of each person's own rate.
+ * The two agree while everybody worked the same days. Once they did not, the
+ * second lets one commit made on the only day somebody was in weigh as much as
+ * a colleague's whole month.
  *
  * Churn is kept per unit because the two providers do not report the same
  * thing: GitHub reports lines, Azure DevOps reports files, and a person on one
@@ -103,7 +116,13 @@ export type ProductivityScore = Score;
  * and reviews — and on such a row a zero is a real zero, a quiet window.
  */
 export interface FleetReference {
-  /** Days the window spans, which every figure below is a per-day rate over. */
+  /**
+   * Days the window spans.
+   *
+   * Every figure below is over each person's own working days, which their row
+   * carries. This is what stands in for them on a row that carries none, from
+   * a backend that predates them.
+   */
   readonly days: number;
   readonly commits: number;
   readonly pullRequestsMerged: number;
@@ -128,16 +147,16 @@ export const EMPTY_FLEET_REFERENCE: FleetReference = {
 };
 
 /**
- * The mean of whatever each row could be measured for, as a daily rate.
+ * The mean of whatever each row could be measured for, over the same number of
+ * days for everybody.
+ *
+ * For a figure that is not a measure of work, and so is not held against
+ * anybody's working days: the tokens an account consumed. A person's output is
+ * averaged by {@link workingRate}.
  *
  * Rows the figure is absent from are skipped entirely rather than counted as
  * zeros, so the divisor is "the people this could be measured for" rather than
- * "everybody who turned up". With nobody qualifying the mean is zero, which
- * every reading treats as unmeasurable rather than as a bar of nothing.
- *
- * Exported for the fleet rates the Averages card compares against, which are
- * taken by this exact arithmetic so the card and the score cannot disagree
- * about what the team's average is.
+ * "everybody who turned up".
  */
 export const meanRate = (
   contributors: readonly ContributorSummary[],
@@ -151,6 +170,44 @@ export const meanRate = (
   if (measured.length === 0) return 0;
   return measured.reduce((total, value) => total + value, 0) / measured.length / days;
 };
+
+/** One row's part of a mean: what it recorded, and the days it is held against. */
+interface WorkedFigure {
+  readonly value: number;
+  readonly days: number;
+}
+
+const pooledRate = (figures: readonly WorkedFigure[]): number => {
+  const days = figures.reduce((total, figure) => total + figure.days, 0);
+  if (days <= 0) return 0;
+  return figures.reduce((total, figure) => total + figure.value, 0) / days;
+};
+
+/**
+ * The team's rate per working day of whatever each row could be measured for.
+ *
+ * Everybody's output over everybody's working days, taken over the rows the
+ * figure is present on: an absent figure brings neither its value nor its
+ * days, so the divisor is "the days of the people this could be measured for"
+ * rather than "the days of everybody who turned up". With nobody qualifying,
+ * or nobody expected at work, the rate is zero, which every reading treats as
+ * unmeasurable rather than as a bar of nothing.
+ *
+ * Exported for the fleet rates the Averages card compares against, which are
+ * taken by this exact arithmetic so the card and the score cannot disagree
+ * about what the team's average is.
+ */
+export const workingRate = (
+  contributors: readonly ContributorSummary[],
+  windowDays: number,
+  pick: (contributor: ContributorSummary) => number | null,
+): number =>
+  pooledRate(
+    contributors.flatMap((contributor) => {
+      const value = pick(contributor);
+      return value === null ? [] : [{ value, days: workingDaysOf(contributor, windowDays) }];
+    }),
+  );
 
 /**
  * A version-control figure, or null on a row version control never measured.
@@ -169,36 +226,35 @@ export const fleetReferenceOf = (
   windowDays: number,
 ): FleetReference => {
   const days = Math.max(windowDays, 1 / 24);
+  const rate = (pick: (row: ContributorSummary) => number | null): number =>
+    workingRate(contributors, days, pick);
 
   return {
     days,
-    commits: meanRate(contributors, days, versionControl((row) => row.commits)),
-    pullRequestsMerged: meanRate(
-      contributors,
-      days,
-      versionControl((row) => row.pullRequestsMerged),
+    commits: rate(versionControl((row) => countedOutputOf(row).commits)),
+    pullRequestsMerged: rate(versionControl((row) => countedOutputOf(row).pullRequestsMerged)),
+    reviewsGiven: rate(versionControl((row) => countedOutputOf(row).reviewsGiven)),
+    linesOfCode: rate((row) =>
+      row.churnUnit === "lines" ? countedOutputOf(row).linesOfCode : null,
     ),
-    reviewsGiven: meanRate(contributors, days, versionControl((row) => row.reviewsGiven)),
-    linesOfCode: meanRate(contributors, days, (row) =>
-      row.churnUnit === "lines" ? row.linesOfCode : null,
+    changedFiles: rate((row) =>
+      row.churnUnit === "files" ? countedOutputOf(row).changedFiles : null,
     ),
-    changedFiles: meanRate(contributors, days, (row) =>
-      row.churnUnit === "files" ? row.changedFiles : null,
-    ),
-    codingSeconds: meanRate(
-      contributors,
-      days,
-      (row) => row.wakaTimeMetrics?.totalSeconds ?? null,
-    ),
-    issuesResolved: meanRate(
-      contributors,
-      days,
-      (row) => row.jiraMetrics?.issuesResolved ?? null,
-    ),
-    documentationContributions: meanRate(contributors, days, (row) =>
-      row.confluenceMetrics === null
-        ? null
-        : confluenceContributions(row.confluenceMetrics),
+    codingSeconds: rate((row) => countedOutputOf(row).codingSeconds),
+    issuesResolved: rate((row) => countedOutputOf(row).issuesResolved),
+    // Over the working days of Confluence's own trailing window, which is the
+    // period its figures describe whatever range was picked.
+    documentationContributions: pooledRate(
+      contributors.flatMap((row) =>
+        row.confluenceMetrics === null
+          ? []
+          : [
+              {
+                value: confluenceContributions(row.confluenceMetrics),
+                days: documentationDaysOf(row, days),
+              },
+            ],
+      ),
     ),
   };
 };
@@ -388,10 +444,38 @@ const plural = (count: number, noun: string): string =>
 export const FLEET_RATE_CEILING = 2;
 
 /**
+ * Why a relative component has nothing to be read over.
+ *
+ * Said the same way for a window that is one Sunday and for somebody on leave
+ * through all of it. Which of the two it was is on the card, next to the days.
+ */
+const NO_WORKING_DAY = "no working day in this window";
+
+/**
+ * Said after a rate that covers less than the total beside it.
+ *
+ * A component's value is the raw total its column prints, so a reader dividing
+ * one by the other has to be told why they do not agree.
+ */
+const leftOutNote = (total: number, counted: number): string =>
+  total === counted ? "" : ", leaving out work done on days off";
+
+/** What a relative component reads off one row. */
+interface PersonFigure {
+  /** The figure as the table prints it. */
+  readonly total: number;
+  /** The part of it held against the working days. */
+  readonly counted: number;
+  readonly workingDays: number;
+}
+
+/**
  * A rate read against twice the fleet's mean rate in the same window.
  *
  * With nobody recording any, the component is unmeasurable rather than zero: a
- * week in which no pull request merged anywhere says nothing about anyone.
+ * week in which no pull request merged anywhere says nothing about anyone. It
+ * is the same for somebody with no working day in the window, whatever the
+ * rest of the team did in it.
  *
  * `value` stays the raw total, because that is the figure the table prints and
  * a component whose value disagreed with its own column would be unreadable.
@@ -399,26 +483,30 @@ export const FLEET_RATE_CEILING = 2;
  */
 const relative = (
   definition: ScoreComponentDefinition,
-  value: number,
+  { total, counted, workingDays }: PersonFigure,
   fleetRate: number,
-  days: number,
   noun: string,
   caveat?: string,
 ): ScoreComponent => {
+  if (workingDays <= 0) return unmeasuredComponent(definition, NO_WORKING_DAY);
   if (fleetRate <= 0) {
     return unmeasuredComponent(definition, `nobody recorded any ${noun}s in this window`);
   }
 
+  const rate = counted / workingDays;
   // Both halves in one period, chosen once. Said independently they land in
   // different units whenever they straddle one a day, and the sentence then
   // contradicts the share it is explaining.
-  const said = describeRatePair(value / days, fleetRate, noun);
+  const said = describeRatePair(rate, fleetRate, noun);
 
   return measuredComponent(
     definition,
-    value,
-    shareOf(value / days, fleetRate * FLEET_RATE_CEILING),
-    `${said.value} against the team's average of ${said.reference}${caveat ?? ""}`,
+    total,
+    shareOf(rate, fleetRate * FLEET_RATE_CEILING),
+    `${said.value} against the team's average of ${said.reference}${caveat ?? ""}${leftOutNote(
+      total,
+      counted,
+    )}`,
   );
 };
 
@@ -463,16 +551,22 @@ const relative = (
  * sentence discloses the scope instead, so a reader can see how much of the
  * window it covers and go and fix the collection rather than argue with the
  * number.
+ *
+ * Whether anything survived is asked of the whole window, because losing a
+ * weekend's figures is losing figures. How much of the *rate* is covered is
+ * asked of the commits the rate was taken of.
  */
 const churnOf = (
   definition: ScoreComponentDefinition,
   summary: ContributorSummary,
   reference: FleetReference,
 ): ScoreComponent => {
-  const scope = summary.churnScope;
+  const counted = countedOutputOf(summary);
+  const workingDays = workingDaysOf(summary, reference.days);
 
   if (summary.churnUnit === "none") {
-    const lost = scope?.unmeasured ?? 0;
+    if (workingDays <= 0) return unmeasuredComponent(definition, NO_WORKING_DAY);
+    const lost = summary.churnScope?.unmeasured ?? 0;
     const fleetMeasuresChurn = reference.linesOfCode > 0 || reference.changedFiles > 0;
     if (lost === 0 || !fleetMeasuresChurn) {
       return unmeasuredComponent(definition, "the provider reported no churn figure");
@@ -485,6 +579,7 @@ const churnOf = (
     );
   }
 
+  const scope = counted.churnScope;
   const caveat =
     scope !== undefined && scope.unmeasured > 0
       ? `, over the ${formatCount(scope.measured)} of ${plural(
@@ -496,18 +591,16 @@ const churnOf = (
   if (summary.churnUnit === "lines") {
     return relative(
       definition,
-      summary.linesOfCode,
+      { total: summary.linesOfCode, counted: counted.linesOfCode, workingDays },
       reference.linesOfCode,
-      reference.days,
       "net line",
       caveat,
     );
   }
   return relative(
     definition,
-    summary.changedFiles,
+    { total: summary.changedFiles, counted: counted.changedFiles, workingDays },
     reference.changedFiles,
-    reference.days,
     "changed file",
     caveat,
   );
@@ -590,22 +683,23 @@ const codingTimeOf = (
   if (wakaTime === null) {
     return unmeasuredComponent(definition, "no WakaTime account is linked to this person");
   }
+  const workingDays = workingDaysOf(summary, reference.days);
+  if (workingDays <= 0) return unmeasuredComponent(definition, NO_WORKING_DAY);
   if (reference.codingSeconds <= 0) {
     return unmeasuredComponent(definition, "nobody recorded any coding time in this window");
   }
+  const counted = countedOutputOf(summary).codingSeconds ?? 0;
+  const rate = counted / workingDays;
   // Said as a duration a day rather than through `describeRatePair`, because
   // "1.23 seconds a day" is a sentence nobody can read and hours are what
   // coding time is thought in everywhere else on the page.
   return measuredComponent(
     definition,
     wakaTime.totalSeconds,
-    shareOf(
-      wakaTime.totalSeconds / reference.days,
-      reference.codingSeconds * FLEET_RATE_CEILING,
-    ),
-    `${formatDuration(
-      wakaTime.totalSeconds / reference.days,
-    )} a day against the team's average of ${formatDuration(reference.codingSeconds)} a day`,
+    shareOf(rate, reference.codingSeconds * FLEET_RATE_CEILING),
+    `${formatDuration(rate)} a working day against the team's average of ${formatDuration(
+      reference.codingSeconds,
+    )} a working day${leftOutNote(wakaTime.totalSeconds, counted)}`,
   );
 };
 
@@ -620,9 +714,12 @@ const ticketsResolvedOf = (
   }
   return relative(
     definition,
-    jira.issuesResolved,
+    {
+      total: jira.issuesResolved,
+      counted: countedOutputOf(summary).issuesResolved ?? 0,
+      workingDays: workingDaysOf(summary, reference.days),
+    },
     reference.issuesResolved,
-    reference.days,
     "resolved ticket",
   );
 };
@@ -668,6 +765,10 @@ const reopenedOf = (
  * than borrowing the wording of the other relative components, because a
  * ninety-day figure labelled as "last 24 hours" is exactly the misreading the
  * rest of the dashboard refuses to leave implicit.
+ *
+ * The working days it is read over are those of that trailing window too, so
+ * three weeks of leave inside it lower the bar by three weeks. Nothing in it is
+ * left out for falling on a day off, because Confluence's figures carry no day.
  */
 const documentationOf = (
   definition: ScoreComponentDefinition,
@@ -678,6 +779,13 @@ const documentationOf = (
   if (confluence === null) {
     return unmeasuredComponent(definition, "no Confluence account is linked to this person");
   }
+  const days = documentationDaysOf(summary, reference.days);
+  if (days <= 0) {
+    return unmeasuredComponent(
+      definition,
+      "no working day in Confluence's trailing window",
+    );
+  }
   const top = reference.documentationContributions;
   if (top <= 0) {
     return unmeasuredComponent(
@@ -686,17 +794,18 @@ const documentationOf = (
     );
   }
   // Compared as totals rather than as rates: both sides describe Confluence's
-  // own trailing window, so dividing by the *picked* range's days would label
-  // a ninety-day figure as a daily one. The ratio is the same either way.
+  // own trailing window, and "0.03 contributions a working day" is not a
+  // figure anybody can picture. The average is what the team wrote over as
+  // many working days as this person had there.
   const value = confluenceContributions(confluence);
-  const average = top * reference.days;
+  const average = top * days;
   return measuredComponent(
     definition,
     value,
     shareOf(value, average * FLEET_RATE_CEILING),
     `${plural(value, "Confluence contribution")} against the team's average of ${formatDecimal(
       average,
-    )} over Confluence's trailing window, not the range picked`,
+    )} for as many working days, over Confluence's trailing window, not the range picked`,
   );
 };
 
@@ -751,7 +860,16 @@ const READINGS: Readonly<Record<ProductivityComponentId, ComponentReading>> = {
   commits: {
     integration: null,
     read: versionControlReading((definition, summary, reference) =>
-      relative(definition, summary.commits, reference.commits, reference.days, "commit"),
+      relative(
+        definition,
+        {
+          total: summary.commits,
+          counted: countedOutputOf(summary).commits,
+          workingDays: workingDaysOf(summary, reference.days),
+        },
+        reference.commits,
+        "commit",
+      ),
     ),
   },
   pullRequestsMerged: {
@@ -759,9 +877,12 @@ const READINGS: Readonly<Record<ProductivityComponentId, ComponentReading>> = {
     read: versionControlReading((definition, summary, reference) =>
       relative(
         definition,
-        summary.pullRequestsMerged,
+        {
+          total: summary.pullRequestsMerged,
+          counted: countedOutputOf(summary).pullRequestsMerged,
+          workingDays: workingDaysOf(summary, reference.days),
+        },
         reference.pullRequestsMerged,
-        reference.days,
         "merged pull request",
       ),
     ),
@@ -772,9 +893,12 @@ const READINGS: Readonly<Record<ProductivityComponentId, ComponentReading>> = {
     read: versionControlReading((definition, summary, reference) =>
       relative(
         definition,
-        summary.reviewsGiven,
+        {
+          total: summary.reviewsGiven,
+          counted: countedOutputOf(summary).reviewsGiven,
+          workingDays: workingDaysOf(summary, reference.days),
+        },
         reference.reviewsGiven,
-        reference.days,
         "review",
       ),
     ),
@@ -835,6 +959,10 @@ export const productivityComponentsFor = (
  * survived, because a component the whole fleet left unmeasured — no pull
  * request merged anywhere on a quiet day — says nothing about anybody and must
  * not take a committer's score away with it.
+ *
+ * Somebody with no working day in the window gets no number for the same
+ * reason. Their whole output side is unmeasured too, and what is left would
+ * grade a month of leave on the one pipeline run a colleague's merge started.
  */
 export const computeProductivityScore = (
   summary: ContributorSummary,
@@ -847,5 +975,6 @@ export const computeProductivityScore = (
       READINGS[definition.id].read(definition, summary, reference),
     ),
   );
-  return measuredByVersionControl(summary) ? score : { ...score, value: null };
+  const scored = measuredByVersionControl(summary) && workingDaysOf(summary, reference.days) > 0;
+  return scored ? score : { ...score, value: null };
 };
