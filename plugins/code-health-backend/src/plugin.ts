@@ -123,6 +123,10 @@ export const codeHealthPlugin = createBackendPlugin({
         // ticket would be two answers to one question.
         const capabilities = integrationCapabilitiesOf(settings);
 
+        // What a day is wherever a person's working day is what is read: their
+        // row, their page, and the days Jira's window is cut into.
+        const { timeZone } = settings.workingTime;
+
         // One reader for the weights each role is scored on, shared by the
         // route that hands them to the browser and the trend that folds a
         // person's score here, so the table and the page read one set.
@@ -137,6 +141,7 @@ export const codeHealthPlugin = createBackendPlugin({
             contributors: new ListContributorSummaries({
               store,
               directory: catalogReader,
+              timeZone,
             }),
             timeSeries: new GetRepositoryTimeSeries(store),
             contributorTrend: new GetContributorTrend({
@@ -144,6 +149,7 @@ export const codeHealthPlugin = createBackendPlugin({
               directory: catalogReader,
               capabilities,
               weights,
+              timeZone,
             }),
             // Given the table's own command, so the fleet average a repository's
             // page compares against is the average of the rows the table shows —
@@ -294,6 +300,7 @@ export const codeHealthPlugin = createBackendPlugin({
                     (await store.listTrackedRepositories()).map((entry) => entry.repository),
                   identities: identityObserver,
                   logger: logger.child({ component: "jira" }),
+                  timeZone,
                 }),
           confluence:
             atlassian === null || !settings.atlassian.confluence.enabled

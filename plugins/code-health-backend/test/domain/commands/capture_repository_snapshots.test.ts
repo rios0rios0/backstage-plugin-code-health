@@ -14,7 +14,7 @@ import {
   DEFAULT_SNAPSHOT_SCHEDULE,
   type IngestionSettings,
 } from "../../../src/domain/entities/ingestion_settings";
-import type { Day } from "../../../src/domain/entities/day";
+import { addDays, startOfDay, type Day } from "../../../src/domain/entities/day";
 import { CircuitOpenError } from "../../../src/domain/entities/provider_errors";
 import type { TrackedRepository } from "../../../src/domain/entities/tracked_repository";
 import type {
@@ -27,6 +27,7 @@ import type { ConfluenceEnricher } from "../../../src/domain/services/confluence
 import type { ObservedIdentity } from "../../../src/domain/services/identity_resolver";
 import type { JiraEnricher } from "../../../src/domain/services/jira_enricher";
 import type { VcsCollector } from "../../../src/domain/services/vcs_collector";
+import { aJiraContributorMetrics } from "../../builders/atlassian_contributor_metrics_builder";
 import { DiscoveredRepositoryBuilder } from "../../builders/discovered_repository_builder";
 import { WakaTimeMetricsBuilder } from "../../builders/wakatime_metrics_builder";
 import { InMemoryCodeHealthStore } from "../../doubles/in_memory_code_health_store";
@@ -82,7 +83,15 @@ const spend = (context: EnrichmentContext, requests: number): void => {
 };
 
 class StubJiraEnricher implements JiraEnricher {
-  constructor(private readonly requestsPerCall: number) {}
+  /** What each run counts, one after the other, and nothing once they ran out. */
+  private readonly counted: ReadonlyMap<Day, ReadonlyMap<string, JiraContributorMetrics>>[];
+
+  constructor(
+    private readonly requestsPerCall: number,
+    ...counted: readonly ReadonlyMap<Day, ReadonlyMap<string, JiraContributorMetrics>>[]
+  ) {
+    this.counted = [...counted];
+  }
 
   async fetchContributors(
     context: EnrichmentContext,
@@ -95,7 +104,7 @@ class StubJiraEnricher implements JiraEnricher {
     context: EnrichmentContext,
   ): Promise<ReadonlyMap<Day, ReadonlyMap<string, JiraContributorMetrics>>> {
     spend(context, this.requestsPerCall);
-    return new Map();
+    return this.counted.shift() ?? new Map();
   }
 
   async fetchRepositories(
@@ -579,6 +588,101 @@ describe("CaptureRepositorySnapshots", () => {
     );
     expect(warnings).toContain("codeHealth.atlassian.confluence.requestBudgetPerRun");
     expect(warnings).toContain("codeHealth.atlassian.jira.requestBudgetPerRun");
+  });
+
+  describe("when an earlier run stored Jira's days", () => {
+    type ResolvedByDay = Readonly<Record<Day, Readonly<Record<string, number>>>>;
+
+    /** What a run counts when its days begin at midnight in a time zone. */
+    const countedIn = (
+      timeZone: string,
+      days: ResolvedByDay,
+    ): ReadonlyMap<Day, ReadonlyMap<string, JiraContributorMetrics>> =>
+      new Map(
+        Object.entries(days).map(([day, people]) => {
+          const window = {
+            from: startOfDay(day, timeZone).toISOString(),
+            to: startOfDay(addDays(day, 1), timeZone).toISOString(),
+          };
+          return [
+            day,
+            new Map(
+              Object.entries(people).map(([person, issuesResolved]) => [
+                person,
+                aJiraContributorMetrics({ window, issuesResolved }),
+              ]),
+            ),
+          ];
+        }),
+      );
+
+    /** Who has how many resolved tickets on which day once both runs are over. */
+    const resolvedAfter = async (
+      ...runs: readonly ReturnType<typeof countedIn>[]
+    ): Promise<readonly string[]> => {
+      const { command, store } = await createCommand({ jira: new StubJiraEnricher(1, ...runs) });
+      for (const _run of runs) await command.run({ now: NOW });
+
+      const rows = await store.listContributorMetrics<JiraContributorMetrics>({
+        source: "jira",
+        from: "2026-08-01",
+        to: "2026-08-31",
+      });
+      return rows
+        .map(
+          ({ day, contributorKey, payload }) =>
+            `${day} ${contributorKey} ${payload.issuesResolved}`,
+        )
+        .sort();
+    };
+
+    it.each([
+      ["a Friday evening", "America/New_York", "2026-08-08", "2026-08-07"],
+      ["a Monday morning", "Asia/Tokyo", "2026-08-09", "2026-08-10"],
+    ])(
+      "should move %s's ticket off the weekend once the time zone is set",
+      async (_when, timeZone, weekend, workday) => {
+        // given
+        // Omar's was in a project nothing names any more, so no run counts it.
+        const inUtc = countedIn("UTC", { [weekend]: { jane: 1, omar: 1 } });
+        const whereTheyWork = countedIn(timeZone, {
+          "2026-08-07": {},
+          "2026-08-08": {},
+          "2026-08-09": {},
+          "2026-08-10": {},
+          [workday]: { jane: 1 },
+        });
+
+        // when
+        const resolved = await resolvedAfter(inUtc, whereTheyWork);
+
+        // then
+        expect([...resolved].sort()).toEqual(
+          [`${workday} jane 1`, `${weekend} omar 1`].sort(),
+        );
+      },
+    );
+
+    it("should replace a day it counts anew and leave the ones next to it alone", async () => {
+      // given
+      // Both runs cut their days alike, so nothing moves from one to the other.
+      const before = countedIn("America/New_York", {
+        "2026-08-06": { jane: 1 },
+        "2026-08-07": { jane: 1 },
+        "2026-08-08": { jane: 1 },
+      });
+      const after = countedIn("America/New_York", {
+        "2026-08-06": {},
+        "2026-08-07": { jane: 3 },
+        "2026-08-08": {},
+      });
+
+      // when
+      const resolved = await resolvedAfter(before, after);
+
+      // then
+      expect(resolved).toEqual(["2026-08-06 jane 1", "2026-08-07 jane 3", "2026-08-08 jane 1"]);
+    });
   });
 
   it("should pay for the Confluence space reports per annotated space, apart from the contributor sweep", async () => {

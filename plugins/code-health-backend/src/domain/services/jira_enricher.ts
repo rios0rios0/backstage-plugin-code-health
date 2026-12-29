@@ -34,8 +34,8 @@ export interface JiraEnricher {
    * window's issues once, so slicing them per day is arithmetic rather than
    * traffic — and it is the difference between a range picker that can answer
    * for last March and one that shows a trailing window relabelled with
-   * March's dates. Days with no activity are absent rather than empty, so the
-   * store keeps "nobody did anything" distinguishable from "not collected".
+   * March's dates. Every day of the window is there, one on which nobody did
+   * anything too, so that the caller knows which days were read.
    */
   fetchContributorsByDay(
     context: EnrichmentContext,

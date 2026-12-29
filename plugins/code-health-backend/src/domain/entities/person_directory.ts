@@ -200,7 +200,7 @@ export const actorIdentityOf = (event: CodeHealthEvent): IdentityRef | null =>
  * about the repository's machinery that merely carry whoever triggered them —
  * see {@link measuredEvents} for why that difference decides the whole rule.
  */
-const PERSON_SCOPED_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
+export const PERSON_SCOPED_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
   "commit",
   "pull_request",
   "pr_review",

@@ -64,6 +64,7 @@ const createEnricher = (options: {
   settings?: Partial<JiraSettings>;
   budget?: number;
   baseUrl?: string | null;
+  timeZone?: string;
   /** Omitted to exercise the wall clock the plugin uses in production. */
   now?: (() => Date) | null;
 } = {}) => {
@@ -99,6 +100,7 @@ const createEnricher = (options: {
     listRepositories: async () => options.repositories ?? [aJiraRepository()],
     identities,
     logger,
+    ...(options.timeZone === undefined ? {} : { timeZone: options.timeZone }),
     ...(options.now === null ? {} : { now: options.now ?? (() => NOW) }),
   });
 
@@ -434,7 +436,7 @@ describe("JiraApiEnricher", () => {
       const byDay = await enricher.fetchContributorsByDay(context);
 
       // then
-      expect(byDay.size).toBe(0);
+      expect(byDay.size).toBe(7);
       expect(server.requestsFor("/search/jql")).toHaveLength(1);
     });
 
@@ -796,13 +798,110 @@ describe("JiraApiEnricher", () => {
       expect(byDay.get("2026-08-03")?.get("reporter-1")?.issuesCreated).toBe(1);
       expect(byDay.get("2026-08-05")?.get("dev-1")?.issuesResolved).toBe(1);
       expect(byDay.get("2026-08-07")?.get("dev-2")?.issuesCreated).toBe(1);
-      // Days nobody touched are absent rather than empty, so the store keeps
-      // "no activity" distinguishable from "not collected".
-      expect(byDay.has("2026-08-06")).toBe(false);
+      expect(byDay.get("2026-08-06")?.size).toBe(0);
+      expect([...byDay.keys()]).toEqual([
+        "2026-08-02",
+        "2026-08-03",
+        "2026-08-04",
+        "2026-08-05",
+        "2026-08-06",
+        "2026-08-07",
+        "2026-08-08",
+      ]);
       const activity = server
         .requestsFor("/search/jql")
         .filter((request) => !request.body.includes("statusCategory != Done"));
       expect(activity).toHaveLength(1);
+    });
+
+    it("should file a Friday evening's ticket under Friday where people work", async () => {
+      // given
+      // Ten in the evening in New York, which is two on Saturday morning in UTC.
+      withSiteMetadata([]);
+      withSearch([
+        JiraIssueBuilder.create()
+          .withKey("PLAT-1")
+          .withReporter(JiraIssueBuilder.account("dev-1"))
+          .withCreated("2026-08-08T02:00:00.000Z")
+          .build(),
+      ]);
+      withCounts(0);
+      const { enricher, context } = createEnricher({ timeZone: "America/New_York" });
+
+      // when
+      const byDay = await enricher.fetchContributorsByDay(context);
+
+      // then
+      expect(byDay.get("2026-08-07")?.get("dev-1")).toMatchObject({
+        issuesCreated: 1,
+        // Which is how a later run knows that these hours are not Saturday's.
+        window: { from: "2026-08-07T04:00:00.000Z", to: "2026-08-08T04:00:00.000Z" },
+      });
+      expect(byDay.get("2026-08-08")?.size).toBe(0);
+    });
+
+    it("should measure the day it is there and not the one it already is in UTC", async () => {
+      // given
+      // Three in the morning in UTC on the eighth, when the nightly run starts.
+      withSiteMetadata([]);
+      withSearch([]);
+      withCounts(0);
+      const { enricher, context } = createEnricher({
+        timeZone: "America/New_York",
+        now: () => new Date("2026-08-08T03:00:00.000Z"),
+      });
+
+      // when
+      const byDay = await enricher.fetchContributorsByDay(context);
+
+      // then
+      expect([...byDay.keys()].at(0)).toBe("2026-08-01");
+      expect([...byDay.keys()].at(-1)).toBe("2026-08-07");
+    });
+
+    it("should count a ticket once when one entity names its project and another its component", async () => {
+      // given
+      // Both searches return it, because the component is part of the project.
+      withSiteMetadata([]);
+      withSearch([aResolvedIssue("PLAT-1", "dev-1")]);
+      withCounts(0);
+      const { enricher, context } = createEnricher({
+        repositories: [
+          aJiraRepository({ id: "one" }),
+          aJiraRepository({ id: "two", component: "api" }),
+        ],
+      });
+
+      // when
+      const byDay = await enricher.fetchContributorsByDay(context);
+      const contributors = await enricher.fetchContributors(context);
+
+      // then
+      expect(byDay.get("2026-08-05")?.get("dev-1")?.issuesResolved).toBe(1);
+      expect(contributors.get("dev-1")?.issuesResolved).toBe(1);
+    });
+
+    it("should measure cycle time again on the run after the site would not list its statuses", async () => {
+      // given
+      let today = NOW;
+      server.onPath("/rest/api/3/status", () =>
+        today === NOW
+          ? { status: 403, body: { message: "no" } }
+          : { body: statusDescriptors() },
+      );
+      withSiteMetadata([]);
+      withSearch([aResolvedIssue("PLAT-1", "dev-1")]);
+      withCounts(0);
+      const { enricher, context } = createEnricher({ now: () => today });
+      const refused = await enricher.fetchContributors(context);
+
+      // when
+      today = new Date("2026-08-09T12:00:00.000Z");
+      const answered = await enricher.fetchContributors(context);
+
+      // then
+      expect(refused.get("dev-1")?.cycleTime).toBeNull();
+      expect(answered.get("dev-1")?.cycleTime).toEqual({ totalHours: 24, issues: 1 });
     });
 
     it("should report nothing per day when the integration is off", async () => {

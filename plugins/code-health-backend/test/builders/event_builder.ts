@@ -99,6 +99,12 @@ export class EventBuilder {
     return this;
   }
 
+  /** Provider-specific extras, on top of any given before. */
+  withPayload(payload: Record<string, unknown>): EventBuilder {
+    this.props = { ...this.props, payload: { ...this.props.payload, ...payload } };
+    return this;
+  }
+
   at(instant: string): EventBuilder {
     this.props = { ...this.props, occurredAt: new Date(instant) };
     return this;

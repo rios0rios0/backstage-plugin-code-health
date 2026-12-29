@@ -4,8 +4,16 @@ import type {
   JiraPriorityCount,
   JiraRepositoryMetrics,
 } from "@rios0rios0/backstage-plugin-code-health-common";
-import { addDays, startOfDay, toDay, type Day } from "../../../domain/entities/day";
+import {
+  addDays,
+  daysInRange,
+  lastDayOf,
+  startOfDay,
+  toDay,
+  type Day,
+} from "../../../domain/entities/day";
 import { normalizeSourceKey } from "../../../domain/entities/identity";
+import { DEFAULT_WORKING_TIME_ZONE } from "../../../domain/entities/ingestion_settings";
 import type { JiraSettings } from "../../../domain/entities/jira_settings";
 import { BudgetExhaustedError } from "../../../domain/entities/request_budget";
 import type { TrackedRepository } from "../../../domain/entities/tracked_repository";
@@ -96,6 +104,14 @@ interface ScopedRepositories {
 interface RunScan {
   readonly window: { from: Date; to: Date };
   readonly issuesByScope: ReadonlyMap<string, readonly JiraIssueFacts[]>;
+  /**
+   * The same issues, each one once.
+   *
+   * Scopes overlap: when one entity names a project and another a component of
+   * it, both searches return the component's issues. A repository's figures are
+   * about its own scope, but a person closed each of those tickets one time.
+   */
+  readonly issues: readonly JiraIssueFacts[];
   readonly storyPointsField: string | null;
   readonly categories: ReadonlyMap<string, JiraStatusCategory>;
 }
@@ -150,6 +166,13 @@ export interface JiraApiEnricherOptions {
   readonly listRepositories: () => Promise<readonly TrackedRepository[]>;
   readonly identities: IdentityObserver;
   readonly logger: LoggerService;
+  /**
+   * The time zone the window is cut into days in, UTC when not named.
+   *
+   * The one people work in: a ticket closed on Friday evening is Friday's, and
+   * in UTC it is already Saturday's across the Americas.
+   */
+  readonly timeZone?: string;
   /** Injected so the window a run measures is fixed for the whole run. */
   readonly now?: () => Date;
 }
@@ -162,7 +185,7 @@ export interface JiraApiEnricherOptions {
  * trailing window of {@link JiraSettings.historyDays} rather than a single day,
  * and every value carries the window it covers.
  *
- * The window is expressed in whole UTC days and derived from the day the run
+ * The window is expressed in whole days and derived from the day the run
  * belongs to, not from the instant each method was called. That is what lets
  * `fetchContributors` and `fetchRepositories` agree on a cache key: the two are
  * called back to back on the same run, they need the same issues, and scanning
@@ -189,10 +212,7 @@ export class JiraApiEnricher implements JiraEnricher {
     const scan = await this.ensureScan(context);
     if (scan === null) return new Map();
 
-    const issues = [...scan.issuesByScope.values()].flat();
-    return tallyContributors(issues, scan.window, {
-      storyPointsResolved: scan.storyPointsField !== null,
-    });
+    return this.tally(scan, scan.window);
   }
 
   /**
@@ -210,25 +230,26 @@ export class JiraApiEnricher implements JiraEnricher {
     const scan = await this.ensureScan(context);
     if (scan === null) return new Map();
 
-    const issues = [...scan.issuesByScope.values()].flat();
-    const byDay = new Map<Day, ReadonlyMap<string, JiraContributorMetrics>>();
+    const { timeZone } = this;
+    const { from, to } = scan.window;
+    const days = daysInRange(toDay(from, timeZone), lastDayOf(to, timeZone));
 
-    for (
-      let day = toDay(scan.window.from);
-      day < toDay(scan.window.to);
-      day = addDays(day, 1)
-    ) {
-      const window = { from: startOfDay(day), to: startOfDay(addDays(day, 1)) };
-      const tallies = tallyContributors(issues, window, {
-        storyPointsResolved: scan.storyPointsField !== null,
-      });
-      // Days nobody touched are left out rather than stored as empty maps: the
-      // store distinguishes "no activity" from "not collected" by row presence,
-      // and writing empty days would erase that distinction.
-      if (tallies.size > 0) byDay.set(day, tallies);
-    }
+    return new Map(
+      days.map((day) => [
+        day,
+        this.tally(scan, {
+          from: startOfDay(day, timeZone),
+          to: startOfDay(addDays(day, 1), timeZone),
+        }),
+      ]),
+    );
+  }
 
-    return byDay;
+  private tally(
+    { issues, storyPointsField }: RunScan,
+    span: { from: Date; to: Date },
+  ): ReadonlyMap<string, JiraContributorMetrics> {
+    return tallyContributors(issues, span, { storyPointsResolved: storyPointsField !== null });
   }
 
   async fetchRepositories(
@@ -261,23 +282,29 @@ export class JiraApiEnricher implements JiraEnricher {
     return result;
   }
 
+  private get timeZone(): string {
+    return this.options.timeZone ?? DEFAULT_WORKING_TIME_ZONE;
+  }
+
   private now(): Date {
     return this.options.now?.() ?? new Date();
   }
 
   /**
-   * The window a run measures, in whole UTC days.
+   * The window a run measures, in whole days of the working time zone.
    *
    * It runs to the end of the current day rather than to the calling instant so
    * that two methods invoked seconds apart derive the same window — which is
-   * what makes the scan cacheable — and so that the window aligns with the
-   * `Day` keys everything else in this plugin is stored under.
+   * what makes the scan cacheable — and so that no day it is cut into is short
+   * at either end.
    */
   private windowFor(now: Date): { from: Date; to: Date } {
-    const today = toDay(now);
+    const { timeZone } = this;
+    const today = toDay(now, timeZone);
+    const first = addDays(today, 1 - Math.max(1, this.options.settings.historyDays));
     return {
-      from: startOfDay(addDays(today, 1 - Math.max(1, this.options.settings.historyDays))),
-      to: startOfDay(addDays(today, 1)),
+      from: startOfDay(first, timeZone),
+      to: startOfDay(addDays(today, 1), timeZone),
     };
   }
 
@@ -342,7 +369,17 @@ export class JiraApiEnricher implements JiraEnricher {
 
     await this.observe(accounts);
 
-    this.scan = { window, issuesByScope, storyPointsField, categories };
+    this.scan = {
+      window,
+      issuesByScope,
+      issues: [
+        ...new Map(
+          [...issuesByScope.values()].flat().map((issue) => [issue.key, issue] as const),
+        ).values(),
+      ],
+      storyPointsField,
+      categories,
+    };
     this.scanKey = key;
     return this.scan;
   }
@@ -555,11 +592,12 @@ export class JiraApiEnricher implements JiraEnricher {
       // Everything degrades to a lead time computed from `created` and
       // `resolutiondate`, which the issue carries directly. Cycle time is the
       // casualty, and reporting it as unmeasured is better than reporting one
-      // derived from status names a site is free to have renamed.
+      // derived from status names a site is free to have renamed. Not kept, so
+      // that the next run asks again.
       this.options.logger.warn(
         `could not read Jira statuses, so cycle time will be unmeasured: ${String(error)}`,
       );
-      this.categories = new Map();
+      return new Map();
     }
 
     return this.categories;

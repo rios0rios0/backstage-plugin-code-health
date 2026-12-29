@@ -2,6 +2,7 @@ import type { LoggerService } from "@backstage/backend-plugin-api";
 import type {
   ConfluenceContributorMetrics,
   JiraContributorMetrics,
+  JiraWindow,
   Platform,
   SonarMetrics,
 } from "@rios0rios0/backstage-plugin-code-health-common";
@@ -19,6 +20,7 @@ import {
 import type { TrackedRepository } from "../entities/tracked_repository";
 import type {
   CodeHealthStore,
+  ContributorMetricRow,
   TrackedRepositoryWithState,
 } from "../repositories/code_health_store";
 import type { ConfluenceEnricher } from "../services/confluence_enricher";
@@ -108,6 +110,10 @@ const countAnnotatedSpaces = (repositories: readonly TrackedRepository[]): numbe
       return key === null ? [] : [key.toLowerCase()];
     }),
   ).size;
+
+/** Whether two spans have any time in common. All are in UTC, so they compare as text. */
+const overlap = (left: JiraWindow, right: JiraWindow): boolean =>
+  left.from < right.to && right.from < left.to;
 
 /**
  * Captures each repository's current state once a day.
@@ -469,8 +475,8 @@ export class CaptureRepositorySnapshots {
    * issues once and slices them arithmetically — and it is the difference
    * between a range picker that can answer for last March and one that shows a
    * trailing window relabelled with March's dates. Days with no activity are
-   * absent rather than empty, so "nobody did anything" stays distinguishable
-   * from "not collected".
+   * not stored, so "nobody did anything" stays distinguishable from "not
+   * collected".
    */
   private async harvestJira(
     today: Day,
@@ -485,6 +491,7 @@ export class CaptureRepositorySnapshots {
       return new Map<Day, ReadonlyMap<string, JiraContributorMetrics>>();
     });
 
+    await this.dropMovedJiraRows(byDay, now);
     for (const [day, metrics] of byDay) {
       if (metrics.size === 0) continue;
       await store.saveContributorMetrics({
@@ -495,8 +502,61 @@ export class CaptureRepositorySnapshots {
       });
     }
 
-    if (byDay.size === 0) {
+    if ([...byDay.values()].every(({ size }) => size === 0)) {
       logger.debug(`no Jira activity to record for the window ending ${today}`);
+    }
+  }
+
+  /**
+   * Takes away the rows whose hours this run counted on another day.
+   *
+   * Days are cut in the working time zone. Once that setting changes, what
+   * somebody did late on a Friday leaves the Saturday it was stored on, where
+   * its old row would count it a second time, and as work on a day off. Every
+   * row names the hours it covers, and while the days are cut alike no two of
+   * them share one, so this does nothing until the setting changes.
+   *
+   * It takes nothing else away. A run speaks only for what it read: a project
+   * leaves the runs with the last entity that names it, or is cut short, and
+   * people closed the tickets there all the same.
+   */
+  private async dropMovedJiraRows(
+    byDay: ReadonlyMap<Day, ReadonlyMap<string, JiraContributorMetrics>>,
+    now: Date,
+  ): Promise<void> {
+    const { store } = this.options;
+    const days = [...byDay.keys()];
+    const from = days.at(0);
+    const to = days.at(-1);
+    if (from === undefined || to === undefined) return;
+
+    const rows = await store.listContributorMetrics<JiraContributorMetrics>({
+      source: "jira",
+      from,
+      to,
+    });
+    const hasMoved = ({
+      day,
+      contributorKey,
+      payload,
+    }: ContributorMetricRow<JiraContributorMetrics>): boolean =>
+      [addDays(day, -1), addDays(day, 1)].some((neighbour) => {
+        const counted = byDay.get(neighbour)?.get(contributorKey);
+        return counted !== undefined && overlap(counted.window, payload.window);
+      });
+
+    for (const day of new Set(rows.filter(hasMoved).map((row) => row.day))) {
+      await store.saveContributorMetrics({
+        complete: true,
+        source: "jira",
+        day,
+        capturedAt: now,
+        metrics: new Map(
+          rows
+            .filter((row) => row.day === day && !hasMoved(row))
+            .map(({ contributorKey, payload }) => [contributorKey, payload] as const),
+        ),
+      });
     }
   }
 

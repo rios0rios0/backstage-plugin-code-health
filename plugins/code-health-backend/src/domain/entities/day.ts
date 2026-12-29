@@ -1,19 +1,28 @@
 import { DateTime, Duration } from "luxon";
 
 /**
- * A calendar day in UTC, as `YYYY-MM-DD`.
+ * A calendar day, as `YYYY-MM-DD`.
  *
- * The whole plugin works in UTC. Ingestion windows, backfill cursors and
- * snapshot keys all use this type, so a backend that moves between time zones —
- * or a deployment spread across them — never disagrees with itself about which
- * day a commit belongs to.
+ * In UTC unless a time zone is named. Ingestion windows, backfill cursors and
+ * snapshot keys all use it that way, so a backend that moves between time zones
+ * — or a deployment spread across them — never disagrees with itself about
+ * which day a commit belongs to.
+ *
+ * The exception is a day somebody was at work or away. Friday evening in
+ * New York is already Saturday in UTC, so telling a weekday from a weekend takes
+ * the time zone the team works in, which is what
+ * `codeHealth.workingTime.timeZone` names and what the reads about people pass
+ * to the functions below.
  */
 export type Day = string;
 
 export const DAY_FORMAT = "yyyy-MM-dd";
 
-export const toDay = (instant: Date): Day =>
-  DateTime.fromJSDate(instant, { zone: "utc" }).toFormat(DAY_FORMAT);
+const UTC = "utc";
+
+/** The day an instant falls on. */
+export const toDay = (instant: Date, timeZone: string = UTC): Day =>
+  DateTime.fromJSDate(instant, { zone: timeZone }).toFormat(DAY_FORMAT);
 
 /**
  * The last day a half-open window `[from, to)` reaches into.
@@ -25,11 +34,26 @@ export const toDay = (instant: Date): Day =>
  * September would carry the first of October. A window ending mid-day keeps
  * that day, because it does reach into it.
  */
-export const lastDayOf = (to: Date): Day => toDay(new Date(to.getTime() - 1));
+export const lastDayOf = (to: Date, timeZone: string = UTC): Day =>
+  toDay(new Date(to.getTime() - 1), timeZone);
 
-/** Midnight UTC at the start of the given day. */
-export const startOfDay = (day: Day): Date =>
-  DateTime.fromFormat(day, DAY_FORMAT, { zone: "utc" }).startOf("day").toJSDate();
+/**
+ * The first instant of a day: midnight, or where daylight saving skips midnight
+ * in the time zone named, the first moment the day has.
+ */
+export const startOfDay = (day: Day, timeZone: string = UTC): Date =>
+  DateTime.fromFormat(day, DAY_FORMAT, { zone: timeZone }).startOf("day").toJSDate();
+
+/**
+ * Whether a day is a Saturday or a Sunday, which it is in every time zone alike.
+ *
+ * Read off a plain `Date` rather than through luxon, because it is asked about
+ * every event of a window and the difference there is seconds.
+ */
+export const isWeekend = (day: Day): boolean => {
+  const weekday = new Date(`${day}T00:00:00.000Z`).getUTCDay();
+  return weekday === 0 || weekday === 6;
+};
 
 export const addDays = (day: Day, days: number): Day =>
   DateTime.fromFormat(day, DAY_FORMAT, { zone: "utc" }).plus({ days }).toFormat(DAY_FORMAT);

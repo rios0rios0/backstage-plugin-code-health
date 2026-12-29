@@ -1,17 +1,15 @@
 import type {
   ClaudeMetrics,
-  ConfluenceContributorMetrics,
   ContributorSummary,
-  JiraContributorMetrics,
   SonarMetrics,
-  WakaTimeMetrics,
 } from "@rios0rios0/backstage-plugin-code-health-common";
+import { loadContributorActivity } from "../entities/contributor_activity";
 import {
   accumulateContributors,
   aggregateContributorSummaries,
 } from "../entities/contributor_aggregation";
 import { lastDayOf, toDay } from "../entities/day";
-import { loadPersonDirectory } from "../entities/person_directory";
+import { DEFAULT_WORKING_TIME_ZONE } from "../entities/ingestion_settings";
 import type { RepositorySnapshot } from "../entities/repository_snapshot";
 import type { CodeHealthStore } from "../repositories/code_health_store";
 import type { CatalogReader } from "../services/catalog_reader";
@@ -33,6 +31,10 @@ export interface ListContributorSummariesOptions {
   readonly store: CodeHealthStore;
   readonly catalog?: CatalogReader;
   readonly directory?: DirectoryReader;
+  /** The time zone a working day starts and ends in, UTC when not named. */
+  readonly timeZone?: string;
+  /** Where the days that have not happened yet begin. Defaults to the clock. */
+  readonly now?: () => Date;
 }
 
 export class ListContributorSummaries {
@@ -41,68 +43,52 @@ export class ListContributorSummaries {
   /**
    * Groups a window's activity by person and names the resulting rows.
    *
-   * The grouping itself lives in `contributor_aggregation`, because the trend
-   * route runs it once per bucket over the same loaded data. Everything this
-   * adds is the loading and the one catalog lookup, which is bounded by who was
-   * active in the window rather than by the size of the directory.
+   * The grouping itself lives in `contributor_aggregation` and the loading in
+   * `contributor_activity`, because the trend route runs both over the same
+   * window. Everything this adds is the one catalog lookup, which is bounded by
+   * who was active in the window rather than by the size of the directory.
    */
   async run(input: {
     from: Date;
     to: Date;
     repositoryId?: string;
   }): Promise<ContributorSummary[]> {
-    // The day before `to` when the window ends at midnight — see `lastDayOf`.
-    const day = lastDayOf(input.to);
+    const { store, directory, timeZone = DEFAULT_WORKING_TIME_ZONE } = this.options;
+    const scoped = input.repositoryId !== undefined;
 
-    const [events, wakaTimeRows, jiraRows, confluenceRows, snapshots, people, claudeRows] =
-      await Promise.all([
-        this.options.store.listEvents({
-          from: input.from,
-          to: input.to,
-          ...(input.repositoryId === undefined
-            ? {}
-            : { repositoryIds: [input.repositoryId] }),
-        }),
-        this.options.store.listContributorMetrics<WakaTimeMetrics>({
-          source: "wakatime",
-          from: toDay(input.from),
-          to: day,
-        }),
-        // Jira is stored a day at a time, so the window can be answered honestly.
-        this.options.store.listContributorMetrics<JiraContributorMetrics>({
-          source: "jira",
-          from: toDay(input.from),
-          to: day,
-        }),
-        // Confluence is not: measuring written volume walks a page's version
-        // bodies, and doing that per day would multiply the walks by the length
-        // of the window. Its row therefore describes a trailing window, which the
-        // column headings say rather than leaving a reader to assume.
-        this.options.store.listLatestContributorMetrics<ConfluenceContributorMetrics>({
-          source: "confluence",
-          day,
-        }),
-        this.options.store.listLatestSnapshots({ day }),
-        loadPersonDirectory(this.options.store),
-        this.options.store.listContributorMetrics<ClaudeMetrics>({ source: "claude", from: toDay(input.from), to: day }),
-      ]);
+    const [activity, snapshots, claudeRows] = await Promise.all([
+      loadContributorActivity(store, {
+        ...input,
+        timeZone,
+        now: this.options.now?.() ?? new Date(),
+      }),
+      // The day before `to` when the window ends at midnight — see `lastDayOf`.
+      // Snapshots are stored and Claude is reported by the day in UTC, whatever
+      // time zone people work in.
+      store.listLatestSnapshots({ day: lastDayOf(input.to) }),
+      store.listContributorMetrics<ClaudeMetrics>({
+        source: "claude",
+        from: toDay(input.from),
+        to: lastDayOf(input.to),
+      }),
+    ]);
 
+    const { people, confluence } = activity;
+    const { workingTimeOf, ...measures } = activity.between(activity.first, activity.last);
     const byPerson = accumulateContributors({
-      events,
-      wakaTime: wakaTimeRows,
+      ...measures,
       claude: claudeRows,
-      jira: jiraRows,
-      confluence: confluenceRows,
+      confluence,
       people,
-      scoped: input.repositoryId !== undefined,
+      scoped,
     });
 
     // Only the people on this page are looked up, so the query is bounded by
     // who was active in the window rather than by the size of the directory.
     const users =
-      this.options.directory === undefined
+      directory === undefined
         ? new Map()
-        : await this.options.directory.getUsersByRef(
+        : await directory.getUsersByRef(
             [...byPerson.keys()].filter((key) => key.startsWith("user:")),
           );
 
@@ -110,6 +96,7 @@ export class ListContributorSummaries {
       people,
       users,
       sonarByRepository: sonarByRepository(snapshots),
+      ...(scoped ? {} : { workingTimeOf }),
     });
   }
 }

@@ -52,6 +52,7 @@ const withRepository = async (store: InMemoryCodeHealthStore) => {
   return { store, repositoryId: discovered.id };
 };
 
+/** On the Monday of the window: a score reads what is done on a working day. */
 const commitsBy = (repositoryId: string, actorKey: string, count: number) =>
   Array.from({ length: count }, (_unused, index) =>
     EventBuilder.commit()
@@ -59,7 +60,7 @@ const commitsBy = (repositoryId: string, actorKey: string, count: number) =>
       .withActor(actorKey)
       .withExternalId(`${actorKey}-${index}`)
       .withChurn(10, 1)
-      .at("2026-08-09T12:00:00.000Z")
+      .at("2026-08-10T10:00:00.000Z")
       .build(),
   );
 

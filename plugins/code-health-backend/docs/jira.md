@@ -66,6 +66,9 @@ Several repositories may name one project. The project is then queried **once** 
 same answer is shown on each of their rows, and the Insights aggregates count it once. If
 two repositories in one project appear to show identical figures, that is why.
 
+One entity can name a project while another names a component of it. Each of the two then has
+the figures of its own scope, and a person is credited with each ticket once.
+
 ## What is measured, and exactly how
 
 Every figure below is scoped to a trailing window of `historyDays` days (90 by default),
@@ -178,6 +181,11 @@ is worse than no metric.
   return that field at all, in which case the count is `null` rather than zero — the site
   has not told us there were no comments, it has told us nothing.
 
+- **A ticket that changes hands after it was counted can stay with whoever had it before.**
+  Every run counts its window again and replaces each day it has figures for. A day it finds
+  nothing on is left alone, because the run cannot tell a ticket that went to somebody else
+  from one in a project it no longer reads.
+
 - **A ticket that went straight from the backlog to done has no cycle time** and is left
   out of that average rather than counted as instantaneous. Counting it would drag every
   median towards zero and make a team look faster the more work it skipped the board with.
@@ -239,6 +247,13 @@ the caller's. There is no way to override that in a query. The plugin therefore 
 day more than it needs at each end and filters precisely on the ISO instants the issues
 themselves carry, so the numbers do not change when the service account is moved to
 another office.
+
+The window is then cut into days, and those days start and end in
+`codeHealth.workingTime.timeZone`, which is `UTC` unless set. A ticket closed on Friday evening
+in the Americas is already Saturday's in UTC, and the productivity score reads Saturday as a day
+off, so name the time zone the team works in. When the setting changes, the next run moves what
+is stored for its window to the days it belongs to now. Days from before the window stay as they
+were cut.
 
 ## Troubleshooting
 

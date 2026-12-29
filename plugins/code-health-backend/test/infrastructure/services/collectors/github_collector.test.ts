@@ -536,6 +536,10 @@ describe("GithubCollector", () => {
       const result = await collect();
 
       // then
+      expect(result.events.find((event) => event.kind === "pull_request")?.payload).toMatchObject({
+        mergeCommitSha: "merge-sha",
+        mergeStrategy: "merge_commit",
+      });
       const commits = result.events.filter((event) => event.kind === "commit");
       expect(commits.map((event) => event.externalId).sort()).toEqual(["work-1", "work-2"]);
       expect(commits.every((event) => event.actorKey === "author")).toBe(true);
@@ -680,9 +684,10 @@ describe("GithubCollector", () => {
         .on("/actions/runs", () => ({ body: { workflow_runs: [] } }));
 
       // when
-      await collect();
+      const { events } = await collect();
 
       // then
+      expect(events.map(({ payload }) => payload?.mergeStrategy)).toEqual(["linear"]);
       expect(
         server.requests.filter((request) => request.body.includes("CodeHealthPullRequestCommits")),
       ).toEqual([]);
