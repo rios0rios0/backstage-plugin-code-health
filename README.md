@@ -710,10 +710,11 @@ all of its working days.
 
 What an integration measured is divided by the working days it was **read for**, which are not quite
 those of the range. Coding time and tickets are stored a day at a time by the snapshot pass, so the
-last 24 hours hold all of yesterday's, and the day of the last pass counts once more than half of it
-had passed. A range that reaches back to before WakaTime was connected starts with the first day it
-has. Confluence's figures describe a trailing window of their own and are divided by the working days
-of that one.
+last 24 hours hold all of yesterday's. The day of the pass itself counts once more than half of it
+had passed by then; before that, a working day and what was done on it so far are both left out. A
+day WakaTime has no answer for, because it was not connected yet or the person was not on its
+dashboard, is not held against anybody's coding time. Confluence's figures describe a trailing
+window of their own and are divided by the working days of that one.
 
 **Work done on a day off** adds no working day, so counting it always would pay for moving a Tuesday
 to a Saturday, and never counting it would hide somebody who gave a release their weekend. Which of

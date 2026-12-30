@@ -110,7 +110,8 @@ export interface ContributorRateSet {
  *
  * What an integration measured is over the working days it was read for. Coding
  * time and tickets are stored a day at a time, so the last twenty-four hours
- * hold all of yesterday's, and of today's what the last snapshot pass saw.
+ * hold all of yesterday's, and today's only once the last snapshot pass had seen
+ * more than half of the day.
  * `documentationContributions` is the exception the rest of the plugin already
  * makes for Confluence: it is stored per trailing window rather than per day,
  * so its rate is over the working days of that window and not of the range

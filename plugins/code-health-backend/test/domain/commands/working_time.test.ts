@@ -381,15 +381,15 @@ describe("working time on the contributors table", () => {
   });
 
   it.each([
-    // The default schedule. Today has a row, and nothing had been done on it.
-    { read: "at three in the morning", at: "2026-08-05T03:00:00.000Z", days: 1 },
+    // Today has a row as well, for the little of it that had passed.
+    { read: "in the morning", at: "2026-08-05T11:30:00.000Z", days: 1, counted: 1 },
     // Today is in it, for as much of a working day as it has been so far.
-    { read: "at one in the afternoon", at: "2026-08-05T13:00:00.000Z", days: 1.6667 },
-    { read: "the evening before", at: "2026-08-04T22:00:00.000Z", days: 1 },
-    { read: "the morning before", at: "2026-08-04T03:00:00.000Z", days: 0 },
+    { read: "in the afternoon", at: "2026-08-05T13:00:00.000Z", days: 1.6667, counted: 2 },
+    { read: "the evening before", at: "2026-08-04T22:00:00.000Z", days: 1, counted: 1 },
+    { read: "the morning before", at: "2026-08-04T03:00:00.000Z", days: 0, counted: 0 },
   ])(
     "should hold coding time and tickets against the days they were read for, $read",
-    async ({ at, days }) => {
+    async ({ at, days, counted }) => {
       // given
       // The last twenty-four hours, asked for on a Wednesday afternoon. Both
       // are stored a day at a time, so all of Tuesday's are in the answer.
@@ -398,7 +398,7 @@ describe("working time on the contributors table", () => {
       for (const day of ["2026-08-04", "2026-08-05"] satisfies Day[]) {
         if (readAt < new Date(day)) continue;
         await coded("jane", day, 4, readAt);
-        await measure("jira", day, "jane", aJiraContributorMetrics(), readAt);
+        await measure("jira", day, "jane", aJiraContributorMetrics({ issuesResolved: 1 }), readAt);
       }
       const afternoon = new Date("2026-08-05T16:00:00.000Z");
 
@@ -409,11 +409,90 @@ describe("working time on the contributors table", () => {
       });
 
       // then
-      expect(rowOf(rows, JANE).workingTime).toEqual(
+      // What a morning held goes with the morning: against no day of its own,
+      // it would raise the average of the day before.
+      const { workingTime } = rowOf(rows, JANE);
+      expect(workingTime).toEqual(
         expect.objectContaining({ workingDays: 1, codingDays: days, ticketDays: days }),
+      );
+      expect(workingTime?.counted).toEqual(
+        expect.objectContaining({ codingSeconds: counted * 4 * 3600, issuesResolved: counted }),
       );
     },
   );
+
+  it("should take a morning's coding for proof of a day it is not counted in", async () => {
+    // given
+    // The passes stopped at nine on the Friday. What had been coded by then is
+    // no measure of that day, and still says that she was in.
+    const { store, ingest, commitsBy, coded } = await aTeam();
+    await ingest(commitsBy("jane", [...weekdaysIn("2026-08-03", "2026-08-06"), "2026-08-08"]));
+    await coded("jane", "2026-08-07", 1, new Date("2026-08-07T09:00:00.000Z"));
+
+    // when
+    const rows = await new ListContributorSummaries({ store, now }).run(FOUR_WEEKS);
+
+    // then
+    const { workingTime } = rowOf(rows, JANE);
+    expect(workingTime).toEqual(
+      expect.objectContaining({ codingDays: 0, extraDaysCounted: 1, extraDaysLeftOut: 0 }),
+    );
+    expect(workingTime?.counted).toEqual(
+      expect.objectContaining({ commits: 5, codingSeconds: 0 }),
+    );
+  });
+
+  it("should count a Saturday's coding and tickets however early they were read", async () => {
+    // given
+    // The passes stopped at eleven on the Saturday, after a full week. A day off
+    // adds nothing to divide by, so there is no reason to wait for its evening.
+    const { store, coded, measure } = await aTeam();
+    const saturday = new Date("2026-08-08T11:00:00.000Z");
+    for (const day of weekdaysIn("2026-08-03", "2026-08-07")) await coded("jane", day, 6, saturday);
+    await coded("jane", "2026-08-08", 3, saturday);
+    const resolved = aJiraContributorMetrics({
+      issuesResolved: 1,
+      interactions: { comments: null, worklogEntries: null, transitions: 1, truncatedIssues: 0 },
+    });
+    await measure("jira", "2026-08-08", "jane", resolved, saturday);
+
+    // when
+    const rows = await new ListContributorSummaries({ store, now }).run(FOUR_WEEKS);
+
+    // then
+    const { workingTime } = rowOf(rows, JANE);
+    expect(workingTime).toEqual(
+      expect.objectContaining({ codingDays: 5, ticketDays: 5, extraDaysCounted: 1 }),
+    );
+    expect(workingTime?.counted).toEqual(
+      expect.objectContaining({ codingSeconds: 33 * 3600, issuesResolved: 1 }),
+    );
+  });
+
+  it("should count all of a day that one of somebody's two accounts was read for", async () => {
+    // given
+    // Her first account left the dashboard on the Wednesday morning, and the one
+    // that replaced it was read that night.
+    const { store, coded } = await aTeam();
+    await store.saveIdentityLink({
+      source: "wakatime",
+      sourceKey: "jane-before",
+      entityRef: JANE,
+      origin: "manual",
+      linkedBy: null,
+      linkedAt: NOW,
+    });
+    await coded("jane-before", "2026-08-05", 2, new Date("2026-08-05T09:00:00.000Z"));
+    await coded("jane", "2026-08-05", 5, new Date("2026-08-05T22:00:00.000Z"));
+
+    // when
+    const rows = await new ListContributorSummaries({ store, now }).run(FOUR_WEEKS);
+
+    // then
+    const { workingTime } = rowOf(rows, JANE);
+    expect(workingTime?.codingDays).toBe(1);
+    expect(workingTime?.counted.codingSeconds).toBe(7 * 3600);
+  });
 
   it("should not hold a weekend's coding against the first seconds of a Monday", async () => {
     // given
@@ -458,6 +537,27 @@ describe("working time on the contributors table", () => {
     // then
     expect(rowOf(rows, JANE).workingTime).toEqual(
       expect.objectContaining({ workingDays: 18, codingDays: 4 }),
+    );
+  });
+
+  it("should hold somebody to the days WakaTime was read for them, not for the team", async () => {
+    // given
+    // Omar is on the dashboard for all four weeks. Jane was taken off it on the
+    // evening of the second Wednesday, and put back for the last week.
+    const { store, coded } = await aTeam();
+    for (const day of daysInRange("2026-08-03", "2026-08-30")) await coded("omar", day, 4);
+    for (const day of daysInRange("2026-08-03", "2026-08-12")) {
+      await coded("jane", day, 4, new Date("2026-08-12T22:00:00.000Z"));
+    }
+    for (const day of daysInRange("2026-08-24", "2026-08-30")) await coded("jane", day, 4);
+
+    // when
+    const rows = await new ListContributorSummaries({ store, now }).run(FOUR_WEEKS);
+
+    // then
+    expect(rowOf(rows, OMAR).workingTime?.codingDays).toBe(20);
+    expect(rowOf(rows, JANE).workingTime).toEqual(
+      expect.objectContaining({ workingDays: 20, codingDays: 13 }),
     );
   });
 
@@ -848,6 +948,27 @@ describe("working time on a person's page", () => {
       // then
       expect(rowOf(rows, JANE).confluenceMetrics?.pagesCreated).toBe(2);
       expect(trend.summary).toEqual(rowOf(rows, JANE));
+    });
+
+    it("should hold nobody to a day WakaTime was not asked about", async () => {
+      // given
+      // Thirteen hours ahead of UTC. A pass at half past twelve on Wednesday
+      // runs on what UTC calls Tuesday, the last day it asks WakaTime for.
+      const { store, coded } = await aTeam();
+      await coded("jane", "2026-08-04", 8, new Date("2026-08-04T23:30:00.000Z"));
+      const evening = new Date("2026-08-05T07:00:00.000Z");
+
+      // when
+      const rows = await new ListContributorSummaries({
+        store,
+        now: () => evening,
+        timeZone: "Pacific/Tongatapu",
+      }).run({ from: new Date("2026-08-04T07:00:00.000Z"), to: evening });
+
+      // then
+      expect(rowOf(rows, JANE).workingTime).toEqual(
+        expect.objectContaining({ workingDays: 1, codingDays: 1 }),
+      );
     });
 
     it.each([

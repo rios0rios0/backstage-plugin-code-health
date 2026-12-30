@@ -5,11 +5,19 @@ import { formatDecimal } from "./number_format";
  * The part of a person's output their rates and their score are read from.
  *
  * The row's own figures say everything that happened in the window. These say
- * what of it is held against the person's working days, and the two differ only
- * by work done on a day off: a weekend, a holiday or approved leave. Such work
- * is extra when the person also worked every working day of the same week, and
- * it is counted then, on top, with no working day added for it. In any other
+ * what of it is held against the person's working days, and two things can be
+ * missing from them.
+ *
+ * Work done on a day off is one: a weekend, a holiday or approved leave. Such
+ * work is extra when the person also worked every working day of the same week,
+ * and it is counted then, on top, with no working day added for it. In any other
  * week the day off stood in for a working day, and its work is left out.
+ *
+ * The other is only ever missing from coding time and tickets, which are stored
+ * a day at a time: what a snapshot pass found of a working day less than half
+ * over. That day is not among {@link ContributorWorkingTime.codingDays} or
+ * {@link ContributorWorkingTime.ticketDays} either, so what was done on it would
+ * be held against no day at all.
  *
  * Every field is named after the one it is taken from on
  * {@link ContributorSummary}, and is null exactly where that one is.
@@ -58,11 +66,12 @@ export interface ContributorWorkingTime {
   readonly extraDaysLeftOut: number;
   /**
    * Working days of what WakaTime was read for, which is not quite the window.
-   * Null for somebody with no coding time in it.
+   * Null for somebody it was not read for at all.
    *
    * Coding time is stored a day at a time, so a window that opens at noon holds
-   * all of that day's, and nothing from after the last snapshot pass. One that
-   * reaches back to before WakaTime was read begins with the first day it was.
+   * all of that day's, and nothing from after the last snapshot pass. The days
+   * from before WakaTime was connected, or since somebody left its dashboard,
+   * are not among them.
    */
   readonly codingDays: number | null;
   /** The same for tickets, which are stored a day at a time too. */

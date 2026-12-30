@@ -791,7 +791,10 @@ describe("AzureDevOpsCollector", () => {
       // then
       const build = result.events.find((event) => event.kind === "build");
       expect(build).toMatchObject({ actorKey: "author@example.com", actorName: "Author" });
-      expect(build?.payload).toMatchObject({ commitSha: "landed" });
+      expect(build?.payload).toMatchObject({
+        commitSha: "landed",
+        requestedBy: "merger@example.com",
+      });
     });
 
     it("should credit a build to the author of the commit it built", async () => {
@@ -950,6 +953,8 @@ describe("AzureDevOpsCollector", () => {
       // then
       const builds = result.events.filter((event) => event.kind === "build");
       expect(builds.map((event) => event.externalId)).toEqual(["1", "2"]);
+      // Neither names who asked for it, which is kept as not known.
+      expect(builds.map((event) => event.payload?.requestedBy)).toEqual([null, null]);
       expect(server.requestsFor("/build/builds")[1].query.get("continuationToken")).toBe("page-2");
     });
   });

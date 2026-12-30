@@ -883,6 +883,7 @@ export class AzureDevOpsCollector implements VcsCollector {
               definition: node.definition?.name ?? null,
               sourceBranch: node.sourceBranch ?? null,
               commitSha: node.sourceVersion ?? null,
+              requestedBy: identityKey(node.requestedFor),
               status: node.status ?? null,
               result: node.result ?? null,
             },

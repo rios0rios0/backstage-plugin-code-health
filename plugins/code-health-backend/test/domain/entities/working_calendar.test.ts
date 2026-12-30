@@ -161,6 +161,27 @@ describe("WorkingCalendar", () => {
     ).toBe(0);
   });
 
+  it("should add up whole days, the one still going on as far as it has gone", () => {
+    // given
+    // Noon on Thursday, after a Wednesday with half a day of leave.
+    const calendar = aCalendar([away("2026-08-05", { leave: 0.5 })], {
+      now: new Date("2026-08-06T12:00:00.000Z"),
+    });
+
+    // when
+    const days = calendar.workingDaysAmong(JANE, [
+      "2026-08-02",
+      "2026-08-04",
+      "2026-08-05",
+      "2026-08-06",
+      "2026-08-07",
+    ]);
+
+    // then
+    expect(days).toBe(2);
+    expect(calendar.workingDaysAmong(JANE, [])).toBe(0);
+  });
+
   it("should tell the weekend by the time zone people work in", () => {
     // given
     // Friday evening in New York, which is Saturday morning in UTC.

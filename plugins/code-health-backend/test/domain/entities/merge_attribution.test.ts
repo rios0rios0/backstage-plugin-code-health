@@ -224,14 +224,15 @@ describe("attributeMergedWork", () => {
       expect(result.builds[0]?.actorKey).toBe(AUTHOR);
     });
 
-    it("should keep who asked for a run beside whoever it is credited to", () => {
+    it("should change whose a run is and nothing of what is known about it", () => {
       // given
       // A release tag builds a colleague's commit again, days after they made
-      // it. The run is theirs; that they were at work that day is not said.
+      // it. The run is theirs, and who asked for it still tells that they need
+      // not have been at work that day.
       const run: CollectedBuild = {
         event: EventBuilder.build("succeeded")
           .withActor(MERGER)
-          .withPayload({ branch: "1.2.3" })
+          .withPayload({ branch: "1.2.3", requestedBy: MERGER })
           .build(),
         commitId: "work-sha",
       };

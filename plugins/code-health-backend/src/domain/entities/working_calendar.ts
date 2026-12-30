@@ -45,6 +45,7 @@ const NOTHING_OFF: ReadonlyMap<Day, TimeOffDay> = new Map();
 export class WorkingCalendar {
   /** The day the calendar was opened on, which is still going on. */
   readonly today: Day;
+  private readonly shareOfToday: number;
   private readonly offByPerson: ReadonlyMap<string, ReadonlyMap<Day, TimeOffDay>>;
   private readonly weekdaysBySpan = new Map<string, readonly HeldWeekday[]>();
 
@@ -57,6 +58,9 @@ export class WorkingCalendar {
     },
   ) {
     this.today = toDay(options.now, options.timeZone);
+    const opens = startOfDay(this.today, options.timeZone).getTime();
+    const closes = startOfDay(addDays(this.today, 1), options.timeZone).getTime();
+    this.shareOfToday = (options.now.getTime() - opens) / (closes - opens);
 
     const offByPerson = new Map<string, Map<Day, TimeOffDay>>();
     for (const { contributorKey, day, payload } of options.timeOff) {
@@ -127,6 +131,23 @@ export class WorkingCalendar {
       holidays: toDayFraction(holidays),
       leaveDays: toDayFraction(leaveDays),
     };
+  }
+
+  /**
+   * The working days among whole ones, for what is stored a day at a time.
+   *
+   * The day still going on counts as far as it has gone, and none to come does.
+   */
+  workingDaysAmong(person: string, days: readonly Day[]): number {
+    return toDayFraction(
+      days.reduce((total, day) => total + this.expectedOn(person, day) * this.passedOf(day), 0),
+    );
+  }
+
+  /** How much of a day has passed, from none of it to 1. */
+  private passedOf(day: Day): number {
+    if (day === this.today) return this.shareOfToday;
+    return day < this.today ? 1 : 0;
   }
 
   /**

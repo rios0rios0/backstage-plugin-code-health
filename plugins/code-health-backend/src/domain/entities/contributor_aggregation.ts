@@ -194,7 +194,8 @@ const measuredTotal = <T>(parts: readonly T[], pick: (part: T) => number): numbe
 
 /**
  * What of somebody's output is held against their working days: all of it, less
- * what they did on days off that stood in for a working day.
+ * what they did on days off that stood in for a working day, and less the coding
+ * and the tickets of a day that had not been fully read yet.
  *
  * Taken off rather than added up a second time. What is left out is a few
  * weekends, and everything else is the whole window.

@@ -116,11 +116,13 @@ The post-merge run on the default branch is the case that matters: the
 provider reports it as requested by whoever merged, and it built the author's
 change.
 
-Whoever asked for a run that is credited to somebody else is kept beside it, as
-`requestedBy`. Whose code passed and who was at work are two questions: a
-colleague's release tag builds a commit days after its author made it, and it
-does not show that the author was in that day. Runs stored before the field
-existed are taken as started by the person they are credited to.
+Whoever asked for a run is kept beside it as `requestedBy`: `requestedFor` on
+Azure DevOps, and on GitHub `triggering_actor`, which is the one that changes
+when somebody runs it again. Whose code passed and who was at work are two
+questions: a colleague's release tag builds a commit days after its author made
+it, and it does not show that the author was in that day. A run nobody is named
+for shows that of nobody. Runs stored before the field existed are taken as
+started by the person they are credited to.
 
 ### The success rate
 

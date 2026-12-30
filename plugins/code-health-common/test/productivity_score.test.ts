@@ -1387,15 +1387,53 @@ describe("computeProductivityScore over working days", () => {
     expect(componentById(score, "commits")?.normalized).toBe(0.5);
     expect(componentById(score, "codingTime")).toMatchObject({
       normalized: null,
-      detail: "WakaTime has not been read on a working day of this window yet",
+      detail: "WakaTime has not been read for a full working day of this window yet",
     });
     expect(componentById(score, "ticketsResolved")).toMatchObject({
       normalized: null,
-      detail: "Jira has not been read on a working day of this window yet",
+      detail: "Jira has not been read for a full working day of this window yet",
     });
   });
 
-  it("should say the same of coding time and churn", () => {
+  it("should say that a day not fully read is left out of coding time and tickets", () => {
+    // given
+    // Wednesday at noon, half an hour after the last pass. What it found of that
+    // morning is in the totals, and in neither half of the division.
+    const summary = aContributor({
+      wakaTimeMetrics: wakaTime(11 * 3600),
+      jiraMetrics: jira({ issuesResolved: 3 }),
+    });
+    const contributor = {
+      ...summary,
+      workingTime: WorkingTimeBuilder.of(summary)
+        .withWeekdays(1)
+        .withCounted({ codingSeconds: 8 * 3600, issuesResolved: 2 })
+        .build(),
+    };
+
+    // when
+    const score = computeProductivityScore(
+      contributor,
+      fleetReferenceOf([contributor], 1),
+      EVERYTHING,
+    );
+
+    // then
+    expect(componentById(score, "codingTime")).toMatchObject({
+      value: 11 * 3600,
+      normalized: 0.5,
+      detail:
+        "8h a working day against the team's average of 8h a working day, leaving out work done on days off or on a day not fully read yet",
+    });
+    expect(componentById(score, "ticketsResolved")).toMatchObject({
+      value: 3,
+      normalized: 0.5,
+      detail:
+        "2 resolved tickets a working day against the team's average of 2 resolved tickets a working day, leaving out work done on days off or on a day not fully read yet",
+    });
+  });
+
+  it("should say what is left out of coding time and churn", () => {
     // given
     const summary = aContributor({
       churnUnit: "files",
@@ -1426,7 +1464,7 @@ describe("computeProductivityScore over working days", () => {
     expect(componentById(score, "codingTime")).toMatchObject({
       value: 40 * 3600,
       detail:
-        "7h a working day against the team's average of 7h a working day, leaving out work done on days off",
+        "7h a working day against the team's average of 7h a working day, leaving out work done on days off or on a day not fully read yet",
     });
     // The scope is that of the commits the rate was taken of.
     expect(componentById(score, "churn")).toMatchObject({

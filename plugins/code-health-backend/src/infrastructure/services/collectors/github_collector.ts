@@ -900,6 +900,7 @@ export class GithubCollector implements VcsCollector {
           workflow: run.name ?? null,
           branch: run.head_branch ?? null,
           commitSha: run.head_sha ?? null,
+          requestedBy: (run.triggering_actor ?? run.actor)?.login?.toLowerCase() ?? null,
           status: run.status ?? null,
           conclusion: run.conclusion ?? null,
           url: run.html_url ?? null,
