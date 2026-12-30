@@ -384,4 +384,12 @@ describe("describeRatePair", () => {
     // given / when / then
     expect(describeRatePair(1, 3, "commit").value).toBe("1 commit a working day");
   });
+
+  it("should not pluralise what is printed as one", () => {
+    // given / when / then
+    expect(describeRatePair(0.998, 1.003, "review")).toEqual({
+      value: "1 review a working day",
+      reference: "1 review a working day",
+    });
+  });
 });

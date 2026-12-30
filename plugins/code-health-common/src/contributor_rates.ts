@@ -242,10 +242,16 @@ const PERIOD_SUFFIX: Readonly<Record<RatePeriodId, string>> = {
 const rateIn = (perWorkingDay: number, period: RatePeriodId): number =>
   perWorkingDay * WORKING_RATE_PERIODS[period].days;
 
+/** A rate in its period. The noun follows the figure as printed: 1.003 is `1 review`. */
+const sayRate = (rate: number, noun: string, period: RatePeriodId): string => {
+  const figure = formatRate(rate);
+  return `${figure} ${noun}${figure === "1" ? "" : "s"} ${PERIOD_SUFFIX[period]}`;
+};
+
 /** How a rate is said in a sentence: `1.2 commits a working day`. */
 export const describeRate = (perWorkingDay: number, noun: string): string => {
   const { value, period } = legibleRate(perWorkingDay);
-  return `${formatRate(value)} ${noun}${value === 1 ? "" : "s"} ${PERIOD_SUFFIX[period]}`;
+  return sayRate(value, noun, period);
 };
 
 /**
@@ -272,10 +278,7 @@ export const describeRatePair = (
 ): { readonly value: string; readonly reference: string } => {
   const { period } = legibleRate(referencePerWorkingDay);
 
-  const say = (rate: number): string => {
-    const scaled = rateIn(rate, period);
-    return `${formatRate(scaled)} ${noun}${scaled === 1 ? "" : "s"} ${PERIOD_SUFFIX[period]}`;
-  };
+  const say = (rate: number): string => sayRate(rateIn(rate, period), noun, period);
 
   return { value: say(perWorkingDay), reference: say(referencePerWorkingDay) };
 };
