@@ -1,3 +1,0 @@
-kind: 'Changed'
-body: 'changed a person''s charts to leave out the weekends, holidays and leave on which nothing happened, so that a line runs on from one working day to the next instead of falling to zero, and the score line to leave out whatever holds no working day. A week that was partly off keeps its totals and says in its tooltip how many of its days were working days. The contributors table has a new **Working days** column, and the score and **Averages** cards name the days they divide by, what came off them, and whether work on a day off counted'
-time: '2026-12-30T00:33:39.776205216Z'

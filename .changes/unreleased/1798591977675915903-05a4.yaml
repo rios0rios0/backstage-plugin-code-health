@@ -1,3 +1,0 @@
-kind: 'Fixed'
-body: 'fixed a single failed read of a Jira site''s statuses being remembered until the backend restarted, which left every cycle time unmeasured until then: the next snapshot pass now asks again'
-time: '2026-12-30T00:52:57.675870925Z'

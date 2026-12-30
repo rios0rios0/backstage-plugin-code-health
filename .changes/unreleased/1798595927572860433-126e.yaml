@@ -1,3 +1,0 @@
-kind: 'Security'
-body: 'suppressed two high-severity `node-forge` advisories, GHSA-9qhm-wq3j-j774 and GHSA-q5xr-2c22-5qfr, until `1.5.0`, the first release that fixes both, clears the seven-day `npmMinimalAgeGate` on 2027-01-03, and GHSA-8hjf-fpv2-qp3w in `html-minifier-terser`, which no release fixes; both packages arrive through development dependencies alone, so neither is part of what the published packages install'
-time: '2026-12-30T01:58:47.572795768Z'
