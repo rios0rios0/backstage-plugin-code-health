@@ -13,6 +13,50 @@ nothing.
 
 ## [Unreleased]
 
+## [8.0.0] - 2026-12-29
+
+### Added
+
+- added `.github/CODEOWNERS` naming `@rios0rios0` the code owner of every path, so the code-owner review the default branch requires needs the owner's approval
+- added `codeHealth.workingTime.timeZone`, the IANA name of the zone a person's days are read in, `UTC` by default. It decides which work falls on a weekend, a holiday or leave, and where the days of a person's page and of the Jira figures begin, because a Friday evening in the Americas is already Saturday in UTC. It is one zone for the whole install, and repository pages, the delivery cadence and the Claude Code figures stay on UTC days
+- added an optional BambooHR integration, `codeHealth.bambooHr`, which takes company holidays and each person's approved leave off the working days their output is divided by. The daily snapshot pass reads the whole retained history in about six requests, so leave that is approved, moved or called off later corrects itself. Employees are linked to people by their work e-mail, or by hand on the **Identities** tab, which counts the BambooHR accounts nobody has linked rather than listing the whole company. Leave whose request the API key's owner may not see is read off the who's-out calendar, in whole days. Only the share of each day somebody was away and whether it was a holiday are stored, never the kind of leave, its reason or its notes, and `ignoredTimeOffTypes` names the kinds that are working days all the same. A pass that fails, or that comes back with far less leave than is stored, changes nothing. How many days somebody was away is visible to everybody who can open the plugin
+
+### Changed
+
+- **BREAKING CHANGE:** changed the productivity score and the **Averages** card to read a person's output per **working day** rather than per elapsed day. Weekends, company holidays and approved leave now come off each person's own days, so time away no longer lowers a score: everybody used to be divided by the whole range, which took a third off everything done in a quarter that held a month of vacation. The team's average is everybody's output over everybody's working days. Work done on a day off counts on top, with no working day added for it, but only in a week whose working days were all worked; in any other week the day stood in for a missed weekday, and its work is left out. Somebody with no working day in the range has no score rather than a zero. Weekends come off on every install, with nothing to configure, so every score on the Contributors tab and on a person's page moves. The break is in `@rios0rios0/backstage-plugin-code-health-common`: `contributorRatesOf` returns `null` for somebody with no working day in the window, and `ContributorRates` carries the days it divided by as `workingDays` where it had `windowDays`
+- changed a person's charts to leave out the weekends, holidays and leave on which nothing happened, so that a line runs on from one working day to the next instead of falling to zero, and the score line to leave out whatever holds no working day. A week that was partly off keeps its totals and says in its tooltip how many of its days were working days. The contributors table has a new **Working days** column, and the score and **Averages** cards name the days they divide by, what came off them, and whether work on a day off counted
+- changed the frontend's test matchers to `@testing-library/jest-dom` `8`, whose one breaking change drops support for Vitest below `5`, which this repository does not use; it is a development dependency, so nothing published changes
+- changed the pipeline runs collected from now on to keep who started them beside the person whose change they built. Whether a weekend counts on top of a full week depends on the days somebody was at work, and a run that a colleague started again, or that no one is named for, shows nothing about that
+- changed the pipeline runtime `nodejs` from `22` to `26`
+- changed the plugin's four tables to TanStack Table `9`, moving `@tanstack/react-table` from `^8.21.3` to `^9.3.1`. The release declares React `18` as its minimum, which every app on Backstage `1.57` or later already runs, and no type of it reaches the plugin's public API, so an app has nothing to change
+- changed the workspace to Backstage `1.58.0`, recorded in `backstage.json`, while the three packages keep running on `1.57`: the `@backstage/*` ranges they publish stay where `7.0.0` set them, because all but one already admit what `1.58` ships, and `@backstage/plugin-catalog-node` moved from `^3.0.0` to `^3.0.0 || ^4.0.0`, so an app on `1.58` no longer carries a second copy of it. The ESLint configuration of the packages now loads the factory from `@backstage/cli-module-eslint`, where that release moved it, and contributing needs Node.js `24.15` or `26.13`, the versions its CLI supports
+- changed the workspace to TypeScript `6.0`, from `~5.9.3` to `~6.0.3`, a version Backstage `1.57` and `1.58` both support. The packages it builds and their type definitions are byte for byte the ones `5.9.3` built. TypeScript `7` waits for `@typescript-eslint`, which the Backstage CLI lints with and which accepts nothing from `6.1` up
+- recorded in `AGENTS.md` what React `19` and Express `5` are waiting for: Backstage leaving Material UI v4, and a Backstage backend whose service types are not those of Express `4`
+- stopped running the build scripts of dependencies in the CI quality gate, by dropping `install_run_scripts` from the workflow: only `better-sqlite3` needed it, and version `13`, which Backstage `1.58` brings, ships its native binary inside the package
+- updated the development dependencies: `jest` and `jest-environment-jsdom` to `30.5.2`, `supertest` to `7.3.2`, `@testing-library/react` to `16.3.3`, `@testing-library/dom` to `10.4.2`, `@types/node` to `26.6.12` and `@types/luxon` to `3.7.6`
+
+### Fixed
+
+- fixed a Jira ticket being counted twice on a person's row when one catalog entity names its project and another names a component of it, because the searches for both return it
+- fixed a single failed read of a Jira site's statuses being remembered until the backend restarted, which left every cycle time unmeasured until then: the next snapshot pass now asks again
+- fixed coding time and resolved tickets being averaged over the hours a short range spans although both are stored a day at a time, so that under a productivity score the last hour could read `144h a day`: both are now averaged over the working days they were read for, and a range that reaches back to before WakaTime was connected is no longer averaged over the months without it
+- fixed how a table of ten rows or fewer sorts text: it compared character codes where a longer table compares words, so `repo-10` came before `repo-2`, `v1.10.0` before `v1.9.0` and every capital before every lowercase letter. The first click on a text column whose top row is empty, such as Language, now also sorts from A to Z, as it does on every other text column, instead of from Z to A
+- fixed the average coding time of somebody who left the WakaTime dashboard falling with every week since: it is now taken over the working days WakaTime has an answer for. A day the snapshot pass had seen less than half of is left out of the averages of coding time and tickets together with what was done on it so far, and the score says so
+- fixed the sentences under a productivity score saying `1 reviews` where a rate only rounds to one
+
+### Removed
+
+- **BREAKING CHANGE:** removed React `17` from the peer range of the frontend package, which now asks for `^18.0.0`: `@backstage/frontend-plugin-api` accepts only `18`, and on Backstage `1.58` the plugin already crashed on `17`
+
+### Security
+
+- dropped the CVE-2025-25288, CVE-2025-25289 and CVE-2025-25290 suppressions from `.trivyignore`, since `@backstage/integration` `2.4.0` depends on the octokit releases that fix them
+- raised `@azure/msal-node` to `7.2.4` in the lockfile, closing GHSA-xcx6-jx8p-x3h5, a high-severity advisory in what `@backstage/integration` brings to the backend, and `node-gyp` to `13.2.0`, which leaves the Backstage CLI as the only path to `tar` 7
+- raised `css-select` to `7.0.0` with `domutils` at `4.1.2`, and `websocket-driver` to `0.8.3`, all through `resolutions`, closing four high-severity advisories in the build tooling for real (GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr, GHSA-mxfr-rg9v-vp3c and GHSA-pgmr-8h6h-x8vv). Five `npmAuditIgnoreAdvisories` entries are gone with them: the two `websocket-driver` ones, expired since 2026-12-08, and the `node-forge`, `braces` and `http-cache-semantics` ones, whose advisories GitHub withdrew. The `tar` entry for GHSA-9239-v992-p74f carries the ID npm re-issued it under, and seven `resolutions` that matched no dependency any more were removed. Nothing here reaches the three published packages
+- raised `parse5` to `8.1.1` through `resolutions`, closing GHSA-wp8c-jm64-5g84, a high-severity advisory in what `jsdom` brings to the frontend tests
+- raised the `zod` range of the backend from `^4.4.3` to `^4.6.7`, so an app that installs it no longer resolves a release before `4.6.6`, the first one patched for GHSA-mrhx-c7xc-m3w5, and moved `react-router-dom`, which only the tests use, from `7.18.2` to `7.18.8`, past GHSA-x8j4-g9rr-8j87, GHSA-2rq8-3rm6-2w8f and GHSA-qhgm-jj2j-75wj
+- suppressed two high-severity `node-forge` advisories, GHSA-9qhm-wq3j-j774 and GHSA-q5xr-2c22-5qfr, until `1.5.0`, the first release that fixes both, clears the seven-day `npmMinimalAgeGate` on 2027-01-03, and GHSA-8hjf-fpv2-qp3w in `html-minifier-terser`, which no release fixes; both packages arrive through development dependencies alone, so neither is part of what the published packages install
+
 ## [7.0.0] - 2026-12-07
 
 ### Changed

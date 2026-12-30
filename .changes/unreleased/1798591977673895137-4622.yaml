@@ -1,3 +1,0 @@
-kind: 'Fixed'
-body: 'fixed a Jira ticket being counted twice on a person''s row when one catalog entity names its project and another names a component of it, because the searches for both return it'
-time: '2026-12-30T00:52:57.673831473Z'
