@@ -41,7 +41,10 @@ make sast              # CodeQL, Semgrep, Trivy, Hadolint, Gitleaks
 ```
 
 **Never run `eslint`, `jest`, or SAST tools directly.** Always use `make` targets, which invoke the
-[rios0rios0/pipelines](https://github.com/rios0rios0/pipelines) scripts.
+[rios0rios0/pipelines](https://github.com/rios0rios0/pipelines) scripts. The `Makefile` defines no
+targets itself: it includes `makefiles/common.mk` and `makefiles/javascript.mk` from a pipelines
+checkout at `$(SCRIPTS_DIR)`, by default `~/Development/github.com/rios0rios0/pipelines`. Without that
+checkout every `make` target is missing.
 
 The root scripts use `backstage-cli repo lint | test | build`, not the per-package commands. That is
 load-bearing: `repo test --coverage` writes a merged `coverage/` and `junit-report.xml` at the
