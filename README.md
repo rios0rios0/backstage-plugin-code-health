@@ -708,6 +708,13 @@ days somebody was *active* would read one day worked and two commits made as twi
 a steady month. Joining halfway through a range is not corrected for: a new colleague is divided by
 all of its working days.
 
+What an integration measured is divided by the working days it was **read for**, which are not quite
+those of the range. Coding time and tickets are stored a day at a time by the snapshot pass, so the
+last 24 hours hold all of yesterday's, and the day of the last pass counts once more than half of it
+had passed. A range that reaches back to before WakaTime was connected starts with the first day it
+has. Confluence's figures describe a trailing window of their own and are divided by the working days
+of that one.
+
 **Work done on a day off** adds no working day, so counting it always would pay for moving a Tuesday
 to a Saturday, and never counting it would hide somebody who gave a release their weekend. Which of
 the two it was is decided per person and per week, Monday to Sunday:

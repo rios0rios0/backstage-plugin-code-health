@@ -39,12 +39,13 @@ the person did nothing in still gets a point — an all-zero row carrying their 
 week is told apart from one the plugin knows nothing about.
 
 Every row of a person, on the table and in each bucket, carries a `workingTime`: the weekdays it
-spans, the holidays and the leave that came off them, the working days left, and the part of the
-row's output that is counted against those days. Only a listing narrowed to one repository leaves it
-out, because nobody's working day can be told from one repository. A bucket with no working day in it — a weekend on a
-daily trend, or a week of vacation on a weekly one — has a `null` score, and the page leaves it off
-the charts unless the person worked in it. The `README.md` at the root of the repository explains
-the rule for work done on a day off.
+spans, the holidays and the leave that came off them, the working days left, the working days each
+integration was read for, and the part of the row's output that is counted against those days. Only
+a listing narrowed to one repository leaves it out, because nobody's working day can be told from
+one repository. A bucket with no working day in it — a weekend on a daily trend, or a week of
+vacation on a weekly one — has a `null` score, and the page leaves it off the charts unless the
+person worked in it. The `README.md` at the root of the repository explains the rule for work done
+on a day off.
 
 The buckets of a person's trend start and end in `codeHealth.workingTime.timeZone`. Those of a
 repository's stay on UTC days.

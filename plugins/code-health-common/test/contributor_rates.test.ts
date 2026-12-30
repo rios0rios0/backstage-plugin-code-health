@@ -253,6 +253,47 @@ describe("contributorRatesOf", () => {
     expect(rates?.daily.issuesResolved).toBe(2.8);
   });
 
+  it("should rate coding time and tickets over the days they were read for", () => {
+    // given
+    // The last twenty-four hours, asked for at noon. One working day has passed,
+    // and in the answer are all of yesterday and the half of today.
+    const summary = aContributor({ commits: 4 });
+    const workingTime = WorkingTimeBuilder.of(summary)
+      .withWeekdays(1)
+      .withCodingDays(1.5)
+      .withTicketDays(2)
+      .withCounted({ codingSeconds: 36_000, issuesResolved: 6 })
+      .build();
+
+    // when
+    const rates = contributorRatesOf({ ...summary, workingTime }, 1);
+
+    // then
+    expect(rates?.daily.commits).toBe(4);
+    expect(rates?.daily.codingSeconds).toBe(24_000);
+    expect(rates?.daily.issuesResolved).toBe(3);
+  });
+
+  it("should give no rate to coding time that was read for no working day", () => {
+    // given
+    // Monday morning, with the last pass on Sunday: the coding of a weekend.
+    const summary = aContributor({ commits: 4 });
+    const workingTime = WorkingTimeBuilder.of(summary)
+      .withWeekdays(0.5)
+      .withCodingDays(0)
+      .withTicketDays(0)
+      .withCounted({ codingSeconds: 3600, issuesResolved: 1 })
+      .build();
+
+    // when
+    const rates = contributorRatesOf({ ...summary, workingTime }, 1);
+
+    // then
+    expect(rates?.daily.commits).toBe(8);
+    expect(rates?.daily.codingSeconds).toBeNull();
+    expect(rates?.monthly.issuesResolved).toBeNull();
+  });
+
   it("should floor the window so a rate is never infinite", () => {
     // given / when
     const rates = contributorRatesOf(aContributor(), 0);

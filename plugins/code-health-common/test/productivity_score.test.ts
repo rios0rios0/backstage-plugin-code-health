@@ -1323,6 +1323,78 @@ describe("computeProductivityScore over working days", () => {
     expect(componentById(score, "reviewsGiven")?.detail).not.toContain("leaving out");
   });
 
+  it("should read coding time and tickets over the days they were read for", () => {
+    // given
+    // The last twenty-four hours, asked for at noon. One working day has passed,
+    // and in the answer are all of yesterday and the half of today.
+    const summary = aContributor({
+      wakaTimeMetrics: wakaTime(10 * 3600),
+      jiraMetrics: jira({ issuesResolved: 6 }),
+    });
+    const contributor = {
+      ...summary,
+      workingTime: WorkingTimeBuilder.of(summary)
+        .withWeekdays(1)
+        .withCodingDays(1.25)
+        .withTicketDays(1.5)
+        .build(),
+    };
+
+    // when
+    const score = computeProductivityScore(
+      contributor,
+      fleetReferenceOf([contributor], 1),
+      EVERYTHING,
+    );
+
+    // then
+    expect(componentById(score, "codingTime")).toMatchObject({
+      normalized: 0.5,
+      detail: "8h a working day against the team's average of 8h a working day",
+    });
+    expect(componentById(score, "ticketsResolved")).toMatchObject({
+      normalized: 0.5,
+      detail:
+        "4 resolved tickets a working day against the team's average of 4 resolved tickets a working day",
+    });
+  });
+
+  it("should leave out what was not read on a working day of the window yet", () => {
+    // given
+    // Monday morning, with the last pass on Sunday: the weekend's figures are
+    // in, and today's commits, and nothing says yet what today will come to.
+    const summary = aContributor({
+      wakaTimeMetrics: wakaTime(3600),
+      jiraMetrics: jira({ issuesResolved: 1 }),
+    });
+    const contributor = {
+      ...summary,
+      workingTime: WorkingTimeBuilder.of(summary)
+        .withWeekdays(0.5)
+        .withCodingDays(0)
+        .withTicketDays(0)
+        .build(),
+    };
+
+    // when
+    const score = computeProductivityScore(
+      contributor,
+      fleetReferenceOf([contributor], 1),
+      EVERYTHING,
+    );
+
+    // then
+    expect(componentById(score, "commits")?.normalized).toBe(0.5);
+    expect(componentById(score, "codingTime")).toMatchObject({
+      normalized: null,
+      detail: "WakaTime has not been read on a working day of this window yet",
+    });
+    expect(componentById(score, "ticketsResolved")).toMatchObject({
+      normalized: null,
+      detail: "Jira has not been read on a working day of this window yet",
+    });
+  });
+
   it("should say the same of coding time and churn", () => {
     // given
     const summary = aContributor({

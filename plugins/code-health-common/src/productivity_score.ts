@@ -16,7 +16,13 @@ import {
 } from "./score";
 import { SONAR_COVERAGE_TARGET } from "./sonar_metrics";
 import { formatDuration } from "./wakatime_metrics";
-import { countedOutputOf, documentationDaysOf, workingDaysOf } from "./working_time";
+import {
+  codingDaysOf,
+  countedOutputOf,
+  documentationDaysOf,
+  ticketDaysOf,
+  workingDaysOf,
+} from "./working_time";
 
 /**
  * A person's productivity over a window, as one number with its workings.
@@ -171,18 +177,6 @@ export const meanRate = (
   return measured.reduce((total, value) => total + value, 0) / measured.length / days;
 };
 
-/** One row's part of a mean: what it recorded, and the days it is held against. */
-interface WorkedFigure {
-  readonly value: number;
-  readonly days: number;
-}
-
-const pooledRate = (figures: readonly WorkedFigure[]): number => {
-  const days = figures.reduce((total, figure) => total + figure.days, 0);
-  if (days <= 0) return 0;
-  return figures.reduce((total, figure) => total + figure.value, 0) / days;
-};
-
 /**
  * The team's rate per working day of whatever each row could be measured for.
  *
@@ -193,6 +187,9 @@ const pooledRate = (figures: readonly WorkedFigure[]): number => {
  * or nobody expected at work, the rate is zero, which every reading treats as
  * unmeasurable rather than as a bar of nothing.
  *
+ * `daysOf` says which of somebody's days a figure is held against, for one that
+ * describes other days than the window's own.
+ *
  * Exported for the fleet rates the Averages card compares against, which are
  * taken by this exact arithmetic so the card and the score cannot disagree
  * about what the team's average is.
@@ -201,13 +198,16 @@ export const workingRate = (
   contributors: readonly ContributorSummary[],
   windowDays: number,
   pick: (contributor: ContributorSummary) => number | null,
-): number =>
-  pooledRate(
-    contributors.flatMap((contributor) => {
-      const value = pick(contributor);
-      return value === null ? [] : [{ value, days: workingDaysOf(contributor, windowDays) }];
-    }),
-  );
+  daysOf: (contributor: ContributorSummary, windowDays: number) => number = workingDaysOf,
+): number => {
+  const measured = contributors.flatMap((contributor) => {
+    const value = pick(contributor);
+    return value === null ? [] : [{ value, days: daysOf(contributor, windowDays) }];
+  });
+  const days = measured.reduce((total, figure) => total + figure.days, 0);
+  if (days <= 0) return 0;
+  return measured.reduce((total, figure) => total + figure.value, 0) / days;
+};
 
 /**
  * A version-control figure, or null on a row version control never measured.
@@ -226,8 +226,10 @@ export const fleetReferenceOf = (
   windowDays: number,
 ): FleetReference => {
   const days = Math.max(windowDays, 1 / 24);
-  const rate = (pick: (row: ContributorSummary) => number | null): number =>
-    workingRate(contributors, days, pick);
+  const rate = (
+    pick: (row: ContributorSummary) => number | null,
+    daysOf = workingDaysOf,
+  ): number => workingRate(contributors, days, pick, daysOf);
 
   return {
     days,
@@ -240,21 +242,14 @@ export const fleetReferenceOf = (
     changedFiles: rate((row) =>
       row.churnUnit === "files" ? countedOutputOf(row).changedFiles : null,
     ),
-    codingSeconds: rate((row) => countedOutputOf(row).codingSeconds),
-    issuesResolved: rate((row) => countedOutputOf(row).issuesResolved),
-    // Over the working days of Confluence's own trailing window, which is the
-    // period its figures describe whatever range was picked.
-    documentationContributions: pooledRate(
-      contributors.flatMap((row) =>
-        row.confluenceMetrics === null
-          ? []
-          : [
-              {
-                value: confluenceContributions(row.confluenceMetrics),
-                days: documentationDaysOf(row, days),
-              },
-            ],
-      ),
+    // Each over the working days its integration was read for. For Confluence
+    // those are the ones of its own trailing window, whatever range was picked.
+    codingSeconds: rate((row) => countedOutputOf(row).codingSeconds, codingDaysOf),
+    issuesResolved: rate((row) => countedOutputOf(row).issuesResolved, ticketDaysOf),
+    documentationContributions: rate(
+      (row) =>
+        row.confluenceMetrics === null ? null : confluenceContributions(row.confluenceMetrics),
+      documentationDaysOf,
     ),
   };
 };
@@ -450,6 +445,20 @@ export const FLEET_RATE_CEILING = 2;
  * through all of it. Which of the two it was is on the card, next to the days.
  */
 const NO_WORKING_DAY = "no working day in this window";
+
+/**
+ * The same for a figure its integration stores by the day, which can also be
+ * without one because the last snapshot pass ran before the first working day
+ * of the window had begun.
+ */
+const noDayReadBy = (
+  integration: string,
+  summary: ContributorSummary,
+  reference: FleetReference,
+): string =>
+  workingDaysOf(summary, reference.days) <= 0
+    ? NO_WORKING_DAY
+    : `${integration} has not been read on a working day of this window yet`;
 
 /**
  * Said after a rate that covers less than the total beside it.
@@ -683,8 +692,10 @@ const codingTimeOf = (
   if (wakaTime === null) {
     return unmeasuredComponent(definition, "no WakaTime account is linked to this person");
   }
-  const workingDays = workingDaysOf(summary, reference.days);
-  if (workingDays <= 0) return unmeasuredComponent(definition, NO_WORKING_DAY);
+  const workingDays = codingDaysOf(summary, reference.days);
+  if (workingDays <= 0) {
+    return unmeasuredComponent(definition, noDayReadBy("WakaTime", summary, reference));
+  }
   if (reference.codingSeconds <= 0) {
     return unmeasuredComponent(definition, "nobody recorded any coding time in this window");
   }
@@ -712,12 +723,16 @@ const ticketsResolvedOf = (
   if (jira === null) {
     return unmeasuredComponent(definition, "no Jira account is linked to this person");
   }
+  const workingDays = ticketDaysOf(summary, reference.days);
+  if (workingDays <= 0) {
+    return unmeasuredComponent(definition, noDayReadBy("Jira", summary, reference));
+  }
   return relative(
     definition,
     {
       total: jira.issuesResolved,
       counted: countedOutputOf(summary).issuesResolved ?? 0,
-      workingDays: workingDaysOf(summary, reference.days),
+      workingDays,
     },
     reference.issuesResolved,
     "resolved ticket",

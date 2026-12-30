@@ -44,7 +44,7 @@ export interface CountedOutput
  * of leave it was never leaves the system it was booked in.
  */
 export interface ContributorWorkingTime {
-  /** Weekdays less holidays and leave. What every rate is divided by. */
+  /** Weekdays less holidays and leave. What a rate is divided by. */
   readonly workingDays: number;
   /** Weekdays the window holds, before anything came off. */
   readonly weekdays: number;
@@ -56,6 +56,17 @@ export interface ContributorWorkingTime {
   readonly extraDaysCounted: number;
   /** Days off worked in any other week, whose output is left out. */
   readonly extraDaysLeftOut: number;
+  /**
+   * Working days of what WakaTime was read for, which is not quite the window.
+   * Null for somebody with no coding time in it.
+   *
+   * Coding time is stored a day at a time, so a window that opens at noon holds
+   * all of that day's, and nothing from after the last snapshot pass. One that
+   * reaches back to before WakaTime was read begins with the first day it was.
+   */
+  readonly codingDays: number | null;
+  /** The same for tickets, which are stored a day at a time too. */
+  readonly ticketDays: number | null;
   /**
    * Working days over Confluence's own trailing window, which is not the one
    * the reader picked. Null for somebody with no Confluence figures.
@@ -80,6 +91,14 @@ export const WEEKDAY_SHARE = WEEKDAYS_PER_WEEK / 7;
 /** The days this person was expected to work in a window of `windowDays`. */
 export const workingDaysOf = (summary: ContributorSummary, windowDays: number): number =>
   summary.workingTime?.workingDays ?? windowDays * WEEKDAY_SHARE;
+
+/** The same, over the days WakaTime was read for. */
+export const codingDaysOf = (summary: ContributorSummary, windowDays: number): number =>
+  summary.workingTime?.codingDays ?? windowDays * WEEKDAY_SHARE;
+
+/** The same, over the days Jira was read for. */
+export const ticketDaysOf = (summary: ContributorSummary, windowDays: number): number =>
+  summary.workingTime?.ticketDays ?? windowDays * WEEKDAY_SHARE;
 
 /** The same, over the trailing window Confluence's figures describe. */
 export const documentationDaysOf = (summary: ContributorSummary, windowDays: number): number =>

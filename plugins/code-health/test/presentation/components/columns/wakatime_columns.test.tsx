@@ -110,6 +110,23 @@ describe("wakaTimeContributorColumns", () => {
     expect(screen.queryByText("1h/day")).not.toBeInTheDocument();
   });
 
+  it("should average the hours over the days WakaTime was read for", async () => {
+    // given
+    // The range the dashboard opens on holds one working day, and in it are the
+    // hours of all of yesterday and of today for as long as it was when read.
+    const contributor = ContributorBuilder.create()
+      .withWakaTimeMetrics(WakaTimeBuilder.create().withTotalSeconds(36_000).build())
+      .withWorkingTime({ weekdays: 1, codingDays: 1.25 })
+      .build();
+
+    // when
+    await renderContributors([contributor]);
+
+    // then
+    expect(screen.getByText("10h")).toBeInTheDocument();
+    expect(screen.getByText("8h/working day")).toBeInTheDocument();
+  });
+
   it("should print no average for somebody with no working day to average over", async () => {
     // given
     const contributor = ContributorBuilder.create()

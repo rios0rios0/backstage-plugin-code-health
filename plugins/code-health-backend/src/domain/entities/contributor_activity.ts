@@ -3,7 +3,7 @@ import type {
   JiraContributorMetrics,
   WakaTimeMetrics,
 } from "@rios0rios0/backstage-plugin-code-health-common";
-import type { CodeHealthStore } from "../repositories/code_health_store";
+import type { CodeHealthStore, ContributorMetricRow } from "../repositories/code_health_store";
 import { bucketStart } from "./bucket";
 import type { CodeHealthEvent } from "./code_health_event";
 import {
@@ -82,6 +82,38 @@ const isDatedWithin = (first: Day, last: Day) => ({ day }: { readonly day: Day }
 
 const latest = (left: Date, right: Date): Date => (left > right ? left : right);
 const earliest = (left: Date, right: Date): Date => (left < right ? left : right);
+
+/**
+ * When each day starts, worked out once per day.
+ *
+ * Everybody on the dashboard is asked about the same few days, once for every
+ * point of a chart, and the time zone makes each answer slow to come by.
+ */
+const startsOfDays = (timeZone: string): ((day: Day) => Date) => {
+  const known = new Map<Day, Date>();
+  return (day) => {
+    const start = known.get(day) ?? startOfDay(day, timeZone);
+    known.set(day, start);
+    return start;
+  };
+};
+
+const HALF_A_DAY_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * The midnight a source stored by the day was read up to, going by its rows.
+ *
+ * The day of the last pass is in it once more than half of that day had passed.
+ * A row written at three in the morning says nothing about the day's work, and
+ * one written at ten in the evening says all of it.
+ */
+const readUpTo = (rows: readonly ContributorMetricRow<unknown>[], timeZone: string): Date => {
+  const lastRead = rows.reduce(
+    (known, { capturedAt }) => latest(known, capturedAt),
+    new Date(0),
+  );
+  return startOfDay(toDay(new Date(lastRead.getTime() + HALF_A_DAY_MS), timeZone), timeZone);
+};
 
 /** The window somebody's Confluence figures describe, over all their accounts. */
 const confluenceSpanOf = (
@@ -199,11 +231,16 @@ export const loadContributorActivity = async (
     ),
   });
 
+  const startOf = startsOfDays(timeZone);
+  const codingReadUpTo = readUpTo(wakaTime, timeZone);
+  const ticketsReadUpTo = readUpTo(jira, timeZone);
+
   const between: ContributorActivity["between"] = (start, closes) => {
     const opens = start > first ? start : first;
+    const midnight = startOf(addDays(closes, 1));
     const span: TimeSpan = {
-      from: latest(request.from, startOfDay(opens, timeZone)),
-      to: earliest(request.to, startOfDay(addDays(closes, 1), timeZone)),
+      from: latest(request.from, startOf(opens)),
+      to: earliest(request.to, midnight),
     };
     const happened = isWithin(span);
     const isDated = isDatedWithin(opens, closes);
@@ -221,13 +258,25 @@ export const loadContributorActivity = async (
       jira: jira.filter(isDated),
       workingTimeOf: (person, totals) => {
         const daysOff = (workedDaysOff.get(person) ?? []).filter(isDated);
-        const measured = confluenceSpanOf(totals?.confluence ?? []);
+        const workingDaysIn = (measured: TimeSpan | null): number | null =>
+          measured === null ? null : calendar.expectedDaysIn(person, measured).workingDays;
+        // Of what is stored by the day a window holds whole days, and none that
+        // the source was not read for.
+        const wholeDays = (since: Day | undefined, readTo: Date): TimeSpan | null =>
+          since === undefined ? null : { from: startOf(since), to: earliest(readTo, midnight) };
+        // WakaTime leaves a row for every day it answers for, with nothing on
+        // it if nothing was coded, so the first one is where its answer begins.
+        // Jira leaves one only where there was something to say.
+        const [codingSince] = (totals?.wakaTime ?? []).map(({ window }) => window.from).sort();
+        const ticketsSince = totals?.jira.length ? opens : undefined;
+
         return {
           ...calendar.expectedDaysIn(person, span),
           extraDaysCounted: daysOff.filter(({ counted }) => counted).length,
           extraDaysLeftOut: daysOff.filter(({ counted }) => !counted).length,
-          documentationDays:
-            measured === null ? null : calendar.expectedDaysIn(person, measured).workingDays,
+          codingDays: workingDaysIn(wholeDays(codingSince, codingReadUpTo)),
+          ticketDays: workingDaysIn(wholeDays(ticketsSince, ticketsReadUpTo)),
+          documentationDays: workingDaysIn(confluenceSpanOf(totals?.confluence ?? [])),
           counted: countedOutput(totals, uncounted.get(person)),
         };
       },

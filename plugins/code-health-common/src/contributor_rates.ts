@@ -3,8 +3,10 @@ import { confluenceContributions } from "./confluence_metrics";
 import type { ChurnUnit, ContributorSummary } from "./contributor_summary";
 import { formatDecimal } from "./number_format";
 import {
+  codingDaysOf,
   countedOutputOf,
   documentationDaysOf,
+  ticketDaysOf,
   WEEKDAY_SHARE,
   WEEKDAYS_PER_WEEK,
   workingDaysOf,
@@ -106,10 +108,13 @@ export interface ContributorRateSet {
  * those days, so a weekend worked on top of a full week raises the rate and a
  * weekend that stood in for a missed weekday does not.
  *
+ * What an integration measured is over the working days it was read for. Coding
+ * time and tickets are stored a day at a time, so the last twenty-four hours
+ * hold all of yesterday's, and of today's what the last snapshot pass saw.
  * `documentationContributions` is the exception the rest of the plugin already
  * makes for Confluence: it is stored per trailing window rather than per day,
- * so its rate is over the working days of Confluence's own window and not of
- * the range picked. The Averages card leaves it out, and says so.
+ * so its rate is over the working days of that window and not of the range
+ * picked. The Averages card leaves it out, and says so.
  */
 export interface ContributorRates {
   /** Working days the totals were divided by. */
@@ -173,8 +178,8 @@ export const contributorRatesOf = (
     reviewsGiven: counted.reviewsGiven / workingDays,
     churn: perDay(churnTotalOf(summary.churnUnit, counted), workingDays),
     pipelineRuns: counted.pipelineRuns / workingDays,
-    codingSeconds: perDay(counted.codingSeconds, workingDays),
-    issuesResolved: perDay(counted.issuesResolved, workingDays),
+    codingSeconds: perDay(counted.codingSeconds, codingDaysOf(summary, elapsed)),
+    issuesResolved: perDay(counted.issuesResolved, ticketDaysOf(summary, elapsed)),
     documentationContributions:
       summary.confluenceMetrics === null
         ? null

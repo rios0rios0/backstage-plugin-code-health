@@ -346,7 +346,7 @@ describe("CaptureRepositorySnapshots", () => {
       to: "2026-08-10",
     });
     expect(rows).toEqual([
-      { day: "2026-08-10", contributorKey: "dev@example.com", payload: monday },
+      { day: "2026-08-10", contributorKey: "dev@example.com", capturedAt: NOW, payload: monday },
     ]);
   });
 

@@ -14,6 +14,8 @@ export class WorkingTimeBuilder {
   private leaveDays = 0;
   private extraDaysCounted = 0;
   private extraDaysLeftOut = 0;
+  private codingDays: number | null = null;
+  private ticketDays: number | null = null;
   private documentationDays: number | null = null;
   private counted: CountedOutput;
 
@@ -50,6 +52,18 @@ export class WorkingTimeBuilder {
     return this;
   }
 
+  /** The working days WakaTime was read for. All of them, unless a test says otherwise. */
+  withCodingDays(codingDays: number): this {
+    this.codingDays = codingDays;
+    return this;
+  }
+
+  /** The working days Jira was read for. All of them, unless a test says otherwise. */
+  withTicketDays(ticketDays: number): this {
+    this.ticketDays = ticketDays;
+    return this;
+  }
+
   withDocumentationDays(documentationDays: number | null): this {
     this.documentationDays = documentationDays;
     return this;
@@ -61,8 +75,11 @@ export class WorkingTimeBuilder {
   }
 
   build(): ContributorWorkingTime {
+    const workingDays = this.weekdays - this.holidays - this.leaveDays;
     return {
-      workingDays: this.weekdays - this.holidays - this.leaveDays,
+      workingDays,
+      codingDays: this.codingDays ?? workingDays,
+      ticketDays: this.ticketDays ?? workingDays,
       weekdays: this.weekdays,
       holidays: this.holidays,
       leaveDays: this.leaveDays,

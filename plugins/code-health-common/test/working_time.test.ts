@@ -4,7 +4,9 @@ import {
   countedOutputOf,
   describeExtraDays,
   describeWorkingDays,
+  codingDaysOf,
   documentationDaysOf,
+  ticketDaysOf,
   workingDaysOf,
 } from "../src/working_time";
 import { WakaTimeMetricsBuilder } from "./builders/wakatime_metrics_builder";
@@ -70,6 +72,28 @@ describe("workingDaysOf", () => {
   it("should take five days in seven for a row from an older backend", () => {
     // given / when / then
     expect(workingDaysOf(aContributor(), 28)).toBe(20);
+  });
+});
+
+describe("the days an integration was read for", () => {
+  it("should be the ones the backend sent for each", () => {
+    // given
+    const summary = aContributor();
+    const workingTime = WorkingTimeBuilder.of(summary)
+      .withWeekdays(1)
+      .withCodingDays(1.5)
+      .withTicketDays(2)
+      .build();
+
+    // when / then
+    expect(codingDaysOf({ ...summary, workingTime }, 1)).toBe(1.5);
+    expect(ticketDaysOf({ ...summary, workingTime }, 1)).toBe(2);
+  });
+
+  it("should be five days in seven for a row from an older backend", () => {
+    // given / when / then
+    expect(codingDaysOf(aContributor(), 28)).toBe(20);
+    expect(ticketDaysOf(aContributor(), 28)).toBe(20);
   });
 });
 

@@ -30,6 +30,8 @@ const workingTimeOf = (
   { weekdays = 5, holidays = 0, leaveDays = 0, counted, ...rest }: WorkingTimeOverrides,
 ): ContributorWorkingTime => ({
   workingDays: weekdays - holidays - leaveDays,
+  codingDays: weekdays - holidays - leaveDays,
+  ticketDays: weekdays - holidays - leaveDays,
   weekdays,
   holidays,
   leaveDays,

@@ -61,6 +61,7 @@ const weigh = ({
       timeOff: Object.entries(timeOff).map(([day, payload]) => ({
         day,
         contributorKey: "42",
+        capturedAt: LATER,
         payload: { leave: 0, holiday: false, ...payload },
       })),
       people,
@@ -165,11 +166,13 @@ describe("weighDaysOff", () => {
       const coding = {
         day: SATURDAY,
         contributorKey: "jane",
+        capturedAt: LATER,
         payload: WakaTimeMetricsBuilder.aDay(SATURDAY).withSeconds(3600).build(),
       };
       const ticket = {
         day: SUNDAY,
         contributorKey: "jane-on-jira",
+        capturedAt: LATER,
         payload: aJiraContributorMetrics({
           issuesResolved: 1,
           interactions: {
@@ -303,6 +306,7 @@ describe("weighDaysOff", () => {
         {
           day: WEDNESDAY,
           contributorKey: "jane",
+          capturedAt: LATER,
           payload: WakaTimeMetricsBuilder.aDay(WEDNESDAY).withSeconds(600).build(),
         },
       ];
@@ -324,6 +328,7 @@ describe("weighDaysOff", () => {
         {
           day: WEDNESDAY,
           contributorKey: "jane",
+          capturedAt: LATER,
           payload: WakaTimeMetricsBuilder.aDay(WEDNESDAY).build(),
         },
       ];
@@ -366,6 +371,7 @@ describe("weighDaysOff", () => {
         {
           day: WEDNESDAY,
           contributorKey: "jane-on-jira",
+          capturedAt: LATER,
           payload: aJiraContributorMetrics(overrides),
         },
       ];
@@ -385,6 +391,7 @@ describe("weighDaysOff", () => {
         {
           day: WEDNESDAY,
           contributorKey: "jane-on-jira",
+          capturedAt: LATER,
           payload: aJiraContributorMetrics({
             interactions: {
               comments: 0,
@@ -603,6 +610,7 @@ describe("weighDaysOff", () => {
         {
           day: SATURDAY,
           contributorKey: "jane-on-jira",
+          capturedAt: LATER,
           payload: aJiraContributorMetrics({ issuesResolved: 2 }),
         },
       ];

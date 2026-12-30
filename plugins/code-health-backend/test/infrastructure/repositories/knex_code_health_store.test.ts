@@ -73,7 +73,7 @@ describe("KnexCodeHealthStore", () => {
     const replaced = await store.listContributorMetrics({ source: "claude", from: day, to: day });
     await store.saveContributorMetrics({ source: "claude", day, capturedAt: NOW, complete: true, metrics: new Map() });
     // then
-    expect(replaced).toEqual([{ day, contributorKey: "new", payload: { inputTokens: 20 } }]);
+    expect(replaced).toEqual([{ day, contributorKey: "new", capturedAt: NOW, payload: { inputTokens: 20 } }]);
     expect(await store.listContributorMetrics({ source: "claude", from: day, to: day })).toEqual([]);
     expect(await store.listContributorMetricDays({ source: "claude", from: day, to: day })).toEqual([day]);
     expect(await store.listContributorMetricDays({ source: "jira", from: day, to: day })).toEqual([]);
@@ -93,7 +93,7 @@ describe("KnexCodeHealthStore", () => {
     await expect(write).rejects.toMatchObject({
       message: expect.stringContaining("no such table: code_health_metric_collection_days"),
     });
-    expect(await store.listContributorMetrics({ source: "claude", from: day, to: day })).toEqual([{ day, contributorKey: "old", payload: { inputTokens: 10 } }]);
+    expect(await store.listContributorMetrics({ source: "claude", from: day, to: day })).toEqual([{ day, contributorKey: "old", capturedAt: NOW, payload: { inputTokens: 10 } }]);
   });
   describe("syncRepositories", () => {
     it("should insert a repository with a cursor spanning the retention window", async () => {
@@ -1300,6 +1300,38 @@ describe("KnexCodeHealthStore", () => {
         "other@example.com",
       ]);
       expect(rows[0]?.day).toBe("2026-08-10");
+    });
+
+    it("should say when a day was last read, which a later pass moves", async () => {
+      // given
+      // How much of a day its row knows about is a question of when it was read.
+      const store = await createStore();
+      const read = (at: string, seconds: number) =>
+        store.saveContributorMetrics<Measure>({
+          source: "wakatime",
+          day: "2026-08-10",
+          capturedAt: new Date(at),
+          metrics: new Map([["dev@example.com", { totalSeconds: seconds }]]),
+        });
+
+      // when
+      await read("2026-08-10T12:00:00.000Z", 3600);
+      await read("2026-08-11T03:00:00.000Z", 7200);
+
+      // then
+      const rows = await store.listContributorMetrics<Measure>({
+        source: "wakatime",
+        from: "2026-08-10",
+        to: "2026-08-10",
+      });
+      expect(rows).toEqual([
+        {
+          day: "2026-08-10",
+          contributorKey: "dev@example.com",
+          capturedAt: new Date("2026-08-11T03:00:00.000Z"),
+          payload: { totalSeconds: 7200 },
+        },
+      ]);
     });
 
     it("should keep two integrations' measures for the same person apart", async () => {

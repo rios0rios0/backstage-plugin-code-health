@@ -19,6 +19,7 @@ const away = (
 ): ContributorMetricRow<TimeOffDay> => ({
   day,
   contributorKey,
+  capturedAt: LATER,
   payload: { leave: 0, holiday: false, ...payload },
 });
 

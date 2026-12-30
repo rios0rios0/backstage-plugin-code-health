@@ -37,6 +37,8 @@ export interface ContributorMetricRow<T> {
   readonly day: Day;
   /** The account key the source reported, not a person. */
   readonly contributorKey: string;
+  /** When the source was read, which for the day it was read on is not all of it. */
+  readonly capturedAt: Date;
   readonly payload: T;
 }
 

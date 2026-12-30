@@ -613,6 +613,7 @@ export class KnexCodeHealthStore implements CodeHealthStore {
     return rows.map((row) => ({
       day: fromStoredDate(row.day),
       contributorKey: row.contributor_key,
+      capturedAt: toDate(row.captured_at),
       payload: JSON.parse(row.payload) as T,
     }));
   }
