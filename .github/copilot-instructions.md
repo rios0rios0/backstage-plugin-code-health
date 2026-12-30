@@ -41,13 +41,15 @@ yarn install
 |---|---|---|
 | `yarn typecheck` | One `tsc` pass over the whole workspace | 25 s |
 | `make lint` | ESLint plus knip across all packages | 45 s |
-| `make test` | Jest across all packages (~600 tests) | 45 s |
+| `make test` | Jest across all packages | 45 s |
 | `yarn build` | `tsc` then `backstage-cli repo build --all` | 45 s |
 | `make sast` | CodeQL, Semgrep, Trivy, Hadolint, Gitleaks | 2-4 min |
 
 **NEVER run `jest`, `eslint`, `gitleaks`, `semgrep`, `trivy`, `hadolint` or `codeql` directly.** Use
 the `make` targets, which load the correct configuration from the
-[rios0rios0/pipelines](https://github.com/rios0rios0/pipelines) scripts first.
+[rios0rios0/pipelines](https://github.com/rios0rios0/pipelines) scripts first. The `Makefile` only
+includes those targets from a pipelines checkout at `$(SCRIPTS_DIR)` (default
+`~/Development/github.com/rios0rios0/pipelines`).
 
 The root scripts use `backstage-cli repo lint | test | build` rather than the per-package commands,
 because `repo test --coverage` writes the merged `coverage/` and `junit-report.xml` at the repository
