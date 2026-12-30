@@ -44,8 +44,9 @@ rather than showing an empty dashboard.
 - **Detail pages**: one person's or one repository's last one to six months, bucketed by day up to forty-five days and by week beyond it, plotting the same figures the tables print and bounded by what the backfill has actually collected
 - **Two scores, never shown without their workings**: a productivity score per person and a health score per repository, each `0`–`100` and each rendered beside the components it was built from. A component nothing could measure is left out and its weight shared among the rest, never counted as a zero
 - **Two roles, two sets of weights**: every person is scored as an **engineer** or a **lead**. An engineer's score leans on commits, merged pull requests and churn; a lead's on reviews given and documentation, because a lead is expected to review more than they write. An administrator assigns the role from the person's row on the Contributors tab and can change either role's weights from the header, and every window ever collected is re-read through the new numbers. The contributors table opens on the score, highest first
-- **Output is scored as a rate against the team's average**: each total divided by the days the range spans, read against the *mean* rate across the people it could be measured on, with twice that mean scoring full marks. One person's extraordinary month no longer pushes every colleague down. The denominator is the range rather than the days somebody was active, so a rate is output per elapsed day and a mid-range start or a spell of leave lowers it
-- **Daily, weekly and monthly averages per person**, on their detail page — the score's own arithmetic written out, so a reader who disagrees with the number can see which row they disagree with — with the team's average under every figure and how far above or below it the person sits
+- **Output is scored as a rate against the team's average**: each total divided by the person's own working days, read against the *mean* rate across the people it could be measured on, with twice that mean scoring full marks. One person's extraordinary month no longer pushes every colleague down
+- **Nobody is measured on a day off**: weekends are not working days, and with BambooHR configured neither are company holidays and approved time off, so a month of vacation lowers nobody's score. Weekend work counts on top, as extra, in a week whose working days were all worked, and is left out when the weekend stood in for a weekday. See [Working days](#working-days--what-a-persons-output-is-divided-by)
+- **Averages per working day, per week and per month for each person**, on their detail page — the score's own arithmetic written out, so a reader who disagrees with the number can see which row they disagree with — with the team's average under every figure and how far above or below it the person sits
 - **Daily, weekly and monthly averages per repository**, on its detail page: commits, pull requests, reviews, pipeline runs, releases, and the coding time and tickets of whichever integrations are configured, each beside the fleet's average
 - **Ownership**: the repositories a person is responsible for, read from the catalog's `spec.owner` and matched against their `User` entity and the groups they belong to, parent groups included — the same rule Backstage applies everywhere else
 - **Re-collecting the history**: an administrator named in configuration, and allowed by the permission framework, can send the ingestion back to the start for a chosen number of days
@@ -57,6 +58,7 @@ rather than showing an empty dashboard.
 - **Jira integration**: tickets created and closed, interactions, story points estimated and finished, cycle and lead time, throughput, bug ratio, rework, and the open backlog by priority and age
 - **Claude Code usage**: optional input, output and cache-token totals from the organization Admin API, with daily, weekly and monthly averages, identity linking, exclusions and trends. This informational KPI never enters the productivity score. See [Claude Code setup and measurement rules](plugins/code-health-backend/docs/claude.md)
 - **Confluence integration**: pages created and edited, words written, comments, attachments, spaces contributed to, stale-page counts, and page views on Premium sites. One Atlassian credential lights up both products
+- **BambooHR integration**: approved time off and company holidays, taken off the days each person is measured over. What is stored is that somebody was away and for how much of the day, never the kind of leave, its reason or its notes
 - **Documentation audit**: which repositories publish TechDocs, which already write documentation nobody wired up, and which have none
 - **Catalog API audit**: repositories shipping an OpenAPI, AsyncAPI, GraphQL or protobuf definition that declare no `spec.providesApis`, unless the owner has declared with `code-health/api-exposure: none` that the component exposes no API of its own
 - **A year of history**: pick any rolling window from the last hour to the last 365 days, today so far, or any single calendar month
@@ -206,6 +208,58 @@ four days to reach a full year. Raising `backfillChunk` to `P7D` brings that und
 throughout: the actor collects the recent window before it starts walking backwards, so the last day
 is answerable from the first run and wider ranges unlock as the backfill advances.
 
+### Working days
+
+```yaml
+codeHealth:
+  workingTime:
+    # An IANA time zone name. Defaults to `UTC`.
+    timeZone: 'America/New_York'
+```
+
+A person's output is read per working day, so the plugin has to know which day a commit was made on.
+Set the zone most of the team works in: read in UTC, a Friday evening in the Americas is already
+Saturday and counts as weekend work. It decides the days on the Contributors tab, on a person's page
+and in the Jira figures. Repository charts, the fleet's delivery cadence and Claude Code stay on UTC
+days. A name the runtime does not know is warned about at start-up and read as `UTC`.
+
+The setting applies whether or not BambooHR is configured, because weekends come off everybody's
+working days either way.
+
+### BambooHR
+
+```yaml
+codeHealth:
+  bambooHr:
+    # `acme` for https://acme.bamboohr.com
+    companyDomain: 'acme'
+    apiKey: ${BAMBOOHR_API_KEY}
+    # Time-off types that are still working days, by the name BambooHR gives them.
+    ignoredTimeOffTypes:
+      - 'Work from home'
+    # BambooHR's own allowance per snapshot pass, of which most companies need
+    # five to seven requests.
+    requestBudgetPerRun: 100
+```
+
+Takes company holidays and approved time off out of the days a person's output is divided by. It
+reads the whole retained history on every snapshot pass, so a range from last quarter is corrected
+as soon as the first pass is done, and leave that is approved late, moved or called off corrects
+itself the next day.
+
+The API key sees what its owner sees, and BambooHR leaves out what they may not see instead of
+refusing. Make it from an account that can see everybody's time-off requests, everybody's work
+e-mail and the company holidays. Leave it is not shown the request for is read off the who's-out
+calendar, which has everybody's in whole days. Check the line each pass logs: it says how many
+employees there were and how many of them had leave. An employee whose work e-mail is the address on a catalog `User` is linked to
+that person automatically; the rest wait on the Identities tab.
+
+What is stored for each person and day is how much of it they were away and whether it was a holiday.
+The kind of leave, its reason and its notes are not stored, logged or sent to a browser. **How many
+days of leave somebody took in a range is visible** to whoever can open the plugin, beside the
+working days it was taken off. See [BambooHR](plugins/code-health-backend/docs/bamboohr.md) for the
+permissions, how hours become days, who a holiday is given to and what the API cannot answer.
+
 ### Claude Code
 
 ```yaml
@@ -286,9 +340,9 @@ Sonar measures are read from the `sonarqube` backend plugin over Backstage's int
 service-to-service channel, so its token is not duplicated here. That plugin exposes a current
 summary per entity and no measures-history passthrough, so **Sonar history cannot be backfilled**:
 the trend starts at the first snapshot after installation. The same is true of compliance checks and
-README badges — no provider reports what they looked like last March. WakaTime and Jira *can* be
-backfilled and are stored a day at a time, so a range picked over a past month gets a real answer
-rather than a trailing window relabelled with that month's dates.
+README badges — no provider reports what they looked like last March. WakaTime, Jira and BambooHR
+*can* be backfilled and are stored a day at a time, so a range picked over a past month gets a real
+answer rather than a trailing window relabelled with that month's dates.
 
 Jira and Confluence scope themselves to a repository through annotations on its catalog entity:
 
@@ -307,6 +361,7 @@ derived, what the provider cannot answer and why:
 - [WakaTime](plugins/code-health-backend/docs/wakatime.md)
 - [Jira](plugins/code-health-backend/docs/jira.md)
 - [Confluence](plugins/code-health-backend/docs/confluence.md)
+- [BambooHR](plugins/code-health-backend/docs/bamboohr.md)
 
 The version control figures have a reference of their own, because whose row a fact lands on is the
 whole of a per-person metric:
@@ -333,8 +388,10 @@ row of its own — hiding it would hide every bot, every service account, and ev
 round to linking, which are exactly the rows that show the work is not finished.
 
 The screen opens on those unlinked accounts, because they are the only ones that need anything done
-to them. A switch widens it to every account, a second filter narrows it to the excluded ones, and a
-source filter narrows it to one system. The listing is the same table the other tabs use: it sorts on
+to them. BambooHR's are counted there rather than listed, since it names the whole company and not
+only the people who write code; picking it in the source filter lists them. A switch widens the
+screen to every account, a second filter narrows it to the excluded ones, and the source filter
+narrows it to one system. The listing is the same table the other tabs use: it sorts on
 every column, filters by account and by person, and pages.
 
 Each unlinked row offers its likely matches as one-click chips, and behind them a picker. The picker
@@ -526,6 +583,12 @@ daily points across a card read as noise, and four weekly points across a month 
 the only correct setting is the one the months already imply. The list of months is bounded by what
 the backfill has reached, and the page says so when the list is short.
 
+A person's charts leave out the weekends, holidays and leave on which nothing happened. Drawn as
+zeros they made every line fall to the axis on a Saturday, and a fortnight of vacation looked like a
+collapse. A day off that was worked stays on the charts it has something to show on, and a working
+day with nothing on it stays the zero it is. The score line leaves out every bucket without a
+working day in it. A repository has no days off, so its charts leave nothing out.
+
 A person travels in the **query string** — `/contributors/person?key=user:default/jane` — rather
 than in a path segment. A person key carries a colon and, for somebody linked to a catalog `User`, a
 slash; React Router decodes a segment before it matches it, so an encoded slash splits the key into
@@ -546,16 +609,17 @@ one resting on all of them.
 
 #### Productivity — one person, over one window
 
-A reading aid, not a verdict. The output components are read **as a daily rate against the team's
-mean daily rate in the same window** rather than against a constant: each total is divided by the
-days the range spans and compared with the mean across the people it could be measured on, and
-twice that mean scores full marks. A quiet month for the whole team is then a quiet month rather
-than everybody's failure, there is no invented "forty commits is a good month" for anyone to argue
-with, and one person's extraordinary month moves the reference by their share of the headcount
-rather than setting it outright. Reliability and quality are absolute, because a pipeline success
-rate means the same thing whoever else happens to be on the team. Churn is only ever compared within
-its own unit — GitHub's lines against lines, Azure DevOps's files against files — because the two
-are not the same measurement wearing different labels.
+A reading aid, not a verdict. The output components are read **as a rate per working day against the
+team's mean rate in the same window** rather than against a constant: each total is divided by the
+person's own [working days](#working-days--what-a-persons-output-is-divided-by) and compared with
+the mean across the people it could be measured on, and twice that mean scores full marks. A quiet
+month for the whole team is then a quiet month rather than everybody's failure, there is no invented
+"forty commits is a good month" for anyone to argue with, and one person's extraordinary month moves
+the reference by their share of the headcount rather than setting it outright. Reliability and
+quality are absolute, because a pipeline success rate means the same thing whoever else happens to
+be on the team. Churn is only ever compared within its own unit — GitHub's lines against lines,
+Azure DevOps's files against files — because the two are not the same measurement wearing different
+labels.
 
 The weights depend on **what the person is expected to do**. Read on one set, a lead who spent the
 month reviewing looks like an engineer who wrote nothing, which is the opposite of what the row is
@@ -573,7 +637,7 @@ for — so every person is scored as one of two roles, and each role carries its
 | Coding time | 10% | 5% | **WakaTime only** — rate against twice the team's mean rate |
 | Tickets resolved | 15% | 10% | **Jira only** — rate against twice the team's mean rate |
 | Tickets that stayed done | 5% | 5% | **Jira only** — absolute, over this person's own resolved tickets |
-| Documentation written | 10% | 20% | **Confluence only** — total against twice the team's mean over Confluence's trailing window, which the range picker does not move |
+| Documentation written | 10% | 20% | **Confluence only** — rate against twice the team's mean rate over Confluence's trailing window, which the range picker does not move |
 
 An engineer is expected to produce code, so half of a base install's score is output and reviews
 carry fifteen percent behind it. A lead is expected to review more than they write, so reviews carry
@@ -621,19 +685,72 @@ install with nothing configured scores exactly the seven components at exactly t
 always did. `productivityComponentsFor` is the one place that arithmetic happens, and the column
 heading, the score card, the weights editor and this table all read from it.
 
+#### Working days — what a person's output is divided by
+
+A person's working days are the weekdays of the range, less what they had off:
+
+| Day | Working days it adds |
+|---|---|
+| Monday to Friday | 1, or the part of the day the range holds |
+| Saturday or Sunday | 0 |
+| A company holiday that applies to the person | 0 |
+| A day of approved time off | 0, or the part of it that was not taken |
+| A day still to come | 0 |
+
+Holidays and time off come from [BambooHR](plugins/code-health-backend/docs/bamboohr.md) and reach a
+person once their BambooHR account is linked, which happens on its own when its e-mail address is
+the one on their catalog `User`. Without BambooHR only the weekends come off.
+
+Four weeks of vacation in a three-month range therefore change nobody's rate: they are read over the
+two months they were at work. Somebody away for the whole range has no score, rather than a score of
+zero. The days come from the calendar and never from the person's activity, because dividing by the
+days somebody was *active* would read one day worked and two commits made as twice as productive as
+a steady month. Joining halfway through a range is not corrected for: a new colleague is divided by
+all of its working days.
+
+**Work done on a day off** adds no working day, so counting it always would pay for moving a Tuesday
+to a Saturday, and never counting it would hide somebody who gave a release their weekend. Which of
+the two it was is decided per person and per week, Monday to Sunday:
+
+- **Every working day of that week shows activity**: the work on the day off is extra. All of it
+  counts, and the person's rate goes up.
+- **A working day passed with nothing to show**: the day off stood in for it. Its work is left out of
+  the score and the averages, and the missed day still counts as a working day.
+- **The week had no working day**, as in the middle of a long vacation: there is no full week for the
+  work to come on top of, so it is left out too.
+
+Any sign of work makes a weekday a worked one: a commit, a pull request opened or closed, a review,
+coding time, a ticket touched, or a pipeline run the person started on a branch. A day that is still
+going on, or of which half or more was taken off, is never held against anybody. Work that only
+landed on a day off is not weekend work: a pull request opened on a Thursday and merged by a
+colleague on the Saturday always counts, and says nothing about anybody's weekend.
+
+The rule applies to a holiday and a day of leave as it does to a weekend. It changes the score and
+the averages only: the table's own columns still show everything the person did, and the person's
+page says how many days off were counted as extra and how many were left out.
+
+**Upgrading from `7.0.0` or earlier moves every productivity score**, because output used to be
+divided by every day of the range, weekends and vacations included. Nothing is collected again: the
+new reading applies to the whole history from the first request.
+
 #### Averages — a person, or a repository, beside the average
 
-Both detail pages carry an **Averages** card: the window's totals divided by the days it spans, per
-day, per week and per mean Gregorian month. On a person's page the rows are the ones the score
-reads — commits, pull requests opened and merged, reviews, churn in the provider's own unit,
-pipeline runs, and the coding time and resolved tickets of whichever integrations are configured.
-Under every figure sits the **team's average** in the same period, and the last column says how far
-above or below it the person sits, as a share of the team's figure: `25% above the team`,
-`40% below the team`, or `level with the team`. The team is everybody the window measured — the same
-people the score's reference is taken over, sent by the backend beside the score so the two cannot
-disagree — and each average is the mean over the people that row could be measured on, so somebody
-with no WakaTime account is not a zero in the team's coding time. An em dash on either side is a
-figure nobody measured, and a comparison against an average of nothing is an em dash too.
+Both detail pages carry an **Averages** card. A person's totals are divided by their working days
+and read per working day, per week of five of them and per month; a repository's are divided by the
+days the range spans and read per day, per week and per mean Gregorian month, because a repository
+has no days off.
+
+On a person's page the rows are the ones the score reads — commits, pull requests opened and merged,
+reviews, churn in the provider's own unit, pipeline runs, and the coding time and resolved tickets
+of whichever integrations are configured. Under every figure sits the **team's average** in the same
+period, and the last column says how far above or below it the person sits, as a share of the team's
+figure: `25% above the team`, `40% below the team`, or `level with the team`. The team is everybody
+the window measured — the same people the score's reference is taken over, sent by the backend
+beside the score so the two cannot disagree. Each average is what everybody that row could be
+measured on produced, over all of their working days together, so somebody with no WakaTime account
+is not a zero in the team's coding time and somebody on vacation does not lower the bar. An em dash
+on either side is a figure nobody measured, and a comparison against an average of nothing is an em
+dash too.
 
 A repository's page carries the same card for its own activity — commits, pull requests opened and
 merged, reviews, pipeline runs, releases, coding time and tickets — against the **fleet's average**,
@@ -777,7 +894,7 @@ failing, and the instant every repository has data through.
 The snapshot pass ends with one line saying what each source spent of its own allowance:
 
 ```
-snapshot pass finished: captured 190 of 190 repositories, 0 failures, 41 WakaTime members; requests spent: repositories=412 sonar=190 wakatime=43 jira=62 confluence=1204 confluence-spaces=118
+snapshot pass finished: captured 190 of 190 repositories, 0 failures, 41 WakaTime members; requests spent: repositories=412 sonar=190 bamboohr=5 wakatime=43 jira=62 confluence=1204 confluence-spaces=118
 ```
 
 It warns, naming the setting to raise, when it left repositories unvisited (they go first on the next
@@ -856,7 +973,8 @@ code-health           ──▶  /api/code-health/v1/*      ┌──▶  catalo
                              └─ ingestion actor ──────┤
                                   discover  (30 min)  ├──▶  GitHub GraphQL + REST
                                   ingest    ( 5 min)  │
-                                  snapshot  (daily)   └──▶  /api/sonarqube, WakaTime
+                                  snapshot  (daily)   └──▶  /api/sonarqube, WakaTime,
+                                                            Atlassian, BambooHR, Claude
                              credentials: ScmIntegrations
 ```
 

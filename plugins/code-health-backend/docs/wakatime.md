@@ -16,7 +16,7 @@ no version control provider knows the difference, and none ever will.
 
 | Column | Where it comes from | Notes |
 |---|---|---|
-| **Coding time** | `grand_total.total_seconds`, summed over the window's days | The average beneath it divides by the days the window covers, not by the days somebody was active |
+| **Coding time** | `grand_total.total_seconds`, summed over the window's days | The average beneath it divides by the person's working days: weekdays, less the holidays and the leave [BambooHR](bamboohr.md) reports. It is not the days somebody was active |
 | **Active days** | Days with any recorded activity, out of the days covered | The same total over two days and over ten are different weeks |
 | **Language** | The largest slice of the merged `languages` breakdown | |
 | **Branches** | Distinct branches an editor was open on | Includes branches that never produced a commit, which is the difference between this and anything the repository can tell you |
