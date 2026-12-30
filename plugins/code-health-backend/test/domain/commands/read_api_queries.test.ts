@@ -738,6 +738,50 @@ describe("ListContributorSummaries", () => {
     expect(contributor?.sonarMetrics?.bugs).toBe(5);
   });
 
+  it("should not lose the newest Sonar measure in the evening west of UTC", async () => {
+    // given
+    // Nine in the evening on the ninth in New York is the tenth in UTC, and the
+    // only pass there has been filed its snapshot under the tenth.
+    const { store, discovered } = await seed();
+    const [repository] = discovered;
+    const sonarMetrics = {
+      bugs: 5,
+      codeSmells: 0,
+      securityHotspots: 0,
+      vulnerabilities: 0,
+      coverage: 80,
+      duplications: 0,
+      technicalDebt: "0min",
+      technicalDebtMinutes: 0,
+      qualityGateStatus: "OK" as const,
+    };
+    await store.saveSnapshot({
+      repositoryId: repository.id,
+      day: "2026-08-10",
+      capturedAt: NOW,
+      payload: aSnapshotPayload({ sonarMetrics }),
+    });
+    await store.commitIngestion({
+      repositoryId: repository.id,
+      events: [commit(repository.id, "2026-08-09T15:00:00.000Z").build()],
+      chunk: { repositoryId: repository.id, kinds: ["commit"], days: [], ingestedAt: NOW },
+      status: "active",
+      now: NOW,
+    });
+
+    // when
+    const [contributor] = await new ListContributorSummaries({
+      store,
+      timeZone: "America/New_York",
+    }).run({
+      from: new Date("2026-08-09T01:00:00.000Z"),
+      to: new Date("2026-08-10T01:00:00.000Z"),
+    });
+
+    // then
+    expect(contributor?.sonarMetrics?.bugs).toBe(5);
+  });
+
   it("should report no Sonar metrics when the contributor's repositories have none", async () => {
     // given
     // The annotation is optional, so most repositories have no Sonar project and

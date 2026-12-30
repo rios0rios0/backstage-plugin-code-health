@@ -4,6 +4,7 @@ import {
   daysBetween,
   daysInRange,
   isDay,
+  isWeekend,
   lastDayOf,
   parseChunkDays,
   startOfDay,
@@ -34,6 +35,62 @@ describe("toDay", () => {
 
     // then
     expect(result).toBe("2026-08-10");
+  });
+});
+
+describe("a day in a named time zone", () => {
+  it("should be the one on the wall there and not the one in UTC", () => {
+    // given
+    const fridayEvening = new Date("2026-08-08T02:00:00.000Z");
+
+    // when
+    const result = toDay(fridayEvening, "America/New_York");
+
+    // then
+    expect(result).toBe("2026-08-07");
+  });
+
+  it("should start at midnight there", () => {
+    // given / when
+    const result = startOfDay("2026-08-07", "America/New_York");
+
+    // then
+    expect(result.toISOString()).toBe("2026-08-07T04:00:00.000Z");
+  });
+
+  it("should start at its first moment when daylight saving skips midnight", () => {
+    // given / when
+    // In Beirut the clocks go from midnight straight to one in the morning.
+    const result = startOfDay("2026-03-29", "Asia/Beirut");
+
+    // then
+    expect(result.toISOString()).toBe("2026-03-28T22:00:00.000Z");
+  });
+
+  it("should end a month on its own last day and not on the next one's first", () => {
+    // given
+    // The first of October opens at four in the morning UTC in New York, so in
+    // UTC a September asked for there reaches into October.
+    const to = new Date("2026-10-01T04:00:00.000Z");
+
+    // when
+    const result = lastDayOf(to, "America/New_York");
+
+    // then
+    expect(result).toBe("2026-09-30");
+  });
+});
+
+describe("isWeekend", () => {
+  it("should be Saturday and Sunday and no other day", () => {
+    // given
+    const week = daysInRange("2026-08-03", "2026-08-09");
+
+    // when
+    const result = week.filter(isWeekend);
+
+    // then
+    expect(result).toEqual(["2026-08-08", "2026-08-09"]);
   });
 });
 

@@ -1,13 +1,14 @@
 import type { ChurnUnit, ContributorSummary } from "./contributor_summary";
 import { claudeTokenTotal } from "./claude_metrics";
 import type { ContributorRates, ContributorRateSet } from "./contributor_rates";
-import { RATE_PERIODS } from "./contributor_rates";
+import { scaleRates, WORKING_RATE_PERIODS } from "./contributor_rates";
 import { formatCount } from "./number_format";
-import { fleetReferenceOf, meanRate, versionControl } from "./productivity_score";
+import { fleetReferenceOf, meanRate, versionControl, workingRate } from "./productivity_score";
+import { countedOutputOf, WEEKDAY_SHARE, workingDaysOf } from "./working_time";
 
 /**
- * The team's **mean daily rate** for every measure the Averages card prints,
- * and how many people it was taken over.
+ * The team's **mean rate per working day** for every measure the Averages card
+ * prints, and how many people it was taken over.
  *
  * This is {@link FleetReference} — the reference the productivity score reads
  * output against — with two additions the score never needed and one
@@ -20,15 +21,24 @@ import { fleetReferenceOf, meanRate, versionControl } from "./productivity_score
  * which nobody has WakaTime linked has no average coding time, and printing a
  * zero for it would report a team that never opens an editor.
  *
- * Every figure is per elapsed day over the same window the person's own rates
- * are taken over, so the two sides of the comparison are always in one unit.
+ * Every figure is everybody's output over everybody's working days, taken over
+ * the same window as the person's own rates, so the two sides of the comparison
+ * are always in one unit and somebody away for part of it lowers neither.
  * `null` is measured on nobody, never a rate of nothing.
  */
 export interface ContributorFleetRates {
   /** Mean consumption per UTC date across measured people; never used in scores. */
   readonly claudeTokens?: number | null;
-  /** Days the window spans, which every figure below is a per-day rate over. */
+  /** Days the window spans. */
   readonly days: number;
+  /**
+   * Working days behind the averages, added up over everybody.
+   *
+   * Absent from a backend that predates working days, and that absence is what
+   * says its figures are per elapsed day. {@link fleetContributorRatesOf} is
+   * where the two are brought to one unit.
+   */
+  readonly workingDays?: number;
   /** How many people the window measured, quiet ones included. */
   readonly people: number;
   readonly commits: number;
@@ -70,8 +80,8 @@ export const contributorFleetRatesOf = (
   const reference = fleetReferenceOf(contributors, windowDays);
   const lines = (row: ContributorSummary) => (row.churnUnit === "lines" ? row.linesOfCode : null);
   const files = (row: ContributorSummary) => (row.churnUnit === "files" ? row.changedFiles : null);
-  const coding = (row: ContributorSummary) => row.wakaTimeMetrics?.totalSeconds ?? null;
-  const tickets = (row: ContributorSummary) => row.jiraMetrics?.issuesResolved ?? null;
+  const coding = (row: ContributorSummary) => countedOutputOf(row).codingSeconds;
+  const tickets = (row: ContributorSummary) => countedOutputOf(row).issuesResolved;
   const claude = (row: ContributorSummary) =>
     row.claudeMetrics === undefined || row.claudeMetrics === null
       ? null
@@ -82,34 +92,37 @@ export const contributorFleetRatesOf = (
       ? meanRate(contributors, Math.max(1, claudeDays), claude)
       : null,
     days: reference.days,
+    workingDays: contributors.reduce(
+      (total, row) => total + workingDaysOf(row, reference.days),
+      0,
+    ),
     people: contributors.length,
     commits: reference.commits,
-    pullRequestsOpened: meanRate(
+    pullRequestsOpened: workingRate(
       contributors,
       reference.days,
-      versionControl((row) => row.pullRequestsOpened),
+      versionControl((row) => countedOutputOf(row).pullRequestsOpened),
     ),
     pullRequestsMerged: reference.pullRequestsMerged,
     reviewsGiven: reference.reviewsGiven,
     linesOfCode: anyMeasured(contributors, lines) ? reference.linesOfCode : null,
     changedFiles: anyMeasured(contributors, files) ? reference.changedFiles : null,
-    pipelineRuns: meanRate(contributors, reference.days, versionControl((row) => row.pipelineRuns)),
+    pipelineRuns: workingRate(
+      contributors,
+      reference.days,
+      versionControl((row) => countedOutputOf(row).pipelineRuns),
+    ),
     codingSeconds: anyMeasured(contributors, coding) ? reference.codingSeconds : null,
     issuesResolved: anyMeasured(contributors, tickets) ? reference.issuesResolved : null,
   };
 };
 
-const scaleSet = (daily: ContributorRateSet, factor: number): ContributorRateSet => ({
-  commits: daily.commits * factor,
-  pullRequestsOpened: daily.pullRequestsOpened * factor,
-  pullRequestsMerged: daily.pullRequestsMerged * factor,
-  reviewsGiven: daily.reviewsGiven * factor,
-  churn: daily.churn === null ? null : daily.churn * factor,
-  pipelineRuns: daily.pipelineRuns * factor,
-  codingSeconds: daily.codingSeconds === null ? null : daily.codingSeconds * factor,
-  issuesResolved: daily.issuesResolved === null ? null : daily.issuesResolved * factor,
-  documentationContributions: null,
-});
+/** The team's churn in one unit, or null for a person measured in neither. */
+const churnIn = (fleet: ContributorFleetRates, churnUnit: ChurnUnit): number | null => {
+  if (churnUnit === "lines") return fleet.linesOfCode;
+  if (churnUnit === "files") return fleet.changedFiles;
+  return null;
+};
 
 /**
  * The team's rates in the shape one person's are printed in, so the card can
@@ -120,37 +133,35 @@ const scaleSet = (daily: ContributorRateSet, factor: number): ContributorRateSet
  * Documentation stays null on both sides — Confluence is stored per trailing
  * window rather than per day, so it is not a rate of the range picked and the
  * card does not list it.
+ *
+ * An older backend averaged over elapsed days, and the person's rates beside
+ * these are per working day. Its averages are brought to the same unit here,
+ * or everybody on the page would read as well ahead of a team that takes its
+ * weekends into account.
  */
-/** The team's churn in one unit, or null for a person measured in neither. */
-const churnIn = (fleet: ContributorFleetRates, churnUnit: ChurnUnit): number | null => {
-  if (churnUnit === "lines") return fleet.linesOfCode;
-  if (churnUnit === "files") return fleet.changedFiles;
-  return null;
-};
-
 export const fleetContributorRatesOf = (
   fleet: ContributorFleetRates,
   churnUnit: ChurnUnit,
 ): ContributorRates => {
-  const churn = churnIn(fleet, churnUnit);
-  const daily: ContributorRateSet = {
+  const sent: ContributorRateSet = {
     commits: fleet.commits,
     pullRequestsOpened: fleet.pullRequestsOpened,
     pullRequestsMerged: fleet.pullRequestsMerged,
     reviewsGiven: fleet.reviewsGiven,
-    churn,
+    churn: churnIn(fleet, churnUnit),
     pipelineRuns: fleet.pipelineRuns,
     codingSeconds: fleet.codingSeconds,
     issuesResolved: fleet.issuesResolved,
     documentationContributions: null,
   };
+  const daily = fleet.workingDays === undefined ? scaleRates(sent, 1 / WEEKDAY_SHARE) : sent;
 
   return {
-    windowDays: fleet.days,
+    workingDays: fleet.workingDays ?? fleet.days * WEEKDAY_SHARE,
     churnUnit,
     daily,
-    weekly: scaleSet(daily, RATE_PERIODS.weekly.days),
-    monthly: scaleSet(daily, RATE_PERIODS.monthly.days),
+    weekly: scaleRates(daily, WORKING_RATE_PERIODS.weekly.days),
+    monthly: scaleRates(daily, WORKING_RATE_PERIODS.monthly.days),
   };
 };
 

@@ -690,7 +690,7 @@ describe("ContributorsTable churn and pull request columns", () => {
 });
 
 describe("ContributorsTable productivity column", () => {
-  it("should read every figure against the top one anybody recorded", async () => {
+  it("should read every figure against the team's average", async () => {
     // given
     // Half the commits and half the churn of the person above them, on a fleet
     // of two — so the score has to come out below theirs rather than against
@@ -1013,6 +1013,7 @@ describe("ContributorsTable sorting", () => {
   // that sorts higher.
   it.each<[string, "ascending" | "descending", Describe, Describe]>([
     ["Role", "ascending", (c) => c.withRole("engineer"), (c) => c.withRole("lead")],
+    ["Working days", "descending", (c) => c.withWorkingTime({ weekdays: 9 }), (c) => c.withWorkingTime({ weekdays: 10 })],
     ["PRs created", "descending", (c) => c.withPullRequests(2, 0), (c) => c.withPullRequests(10, 0)],
     ["PRs approved", "descending", (c) => c.withReviewsApproved(2), (c) => c.withReviewsApproved(10)],
     ["Code churn", "descending", (c) => c.withFileChurn(2), (c) => c.withLinesOfCode(10)],
@@ -1333,5 +1334,217 @@ describe("ContributorsTable role column", () => {
     expect(
       screen.getByRole("img", { name: /a lead is expected to review more than they write/u }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("ContributorsTable working days column", () => {
+  const BAMBOOHR_ON: IntegrationCapabilities = { ...NO_INTEGRATIONS, bamboohr: true };
+
+  /** Three weeks and more of a range, some of which somebody was away for. */
+  const away = () =>
+    ContributorBuilder.create()
+      .withDisplayName("alice")
+      .withWorkingTime({ weekdays: 23, holidays: 2, leaveDays: 4.5, extraDaysCounted: 1 });
+
+  const present = () =>
+    ContributorBuilder.create().withDisplayName("bob").withWorkingTime({ weekdays: 23 });
+
+  /** The cells of the row whose first cell names somebody. */
+  const cellsOf = (name: string): HTMLElement[] => {
+    const row = within(screen.getByTestId("tableBody"))
+      .getAllByRole("row")
+      .find((candidate) => within(candidate).getAllByRole("link")[0].textContent === name);
+    if (row === undefined) throw new Error(`no row for ${name}`);
+    return within(row).getAllByRole("cell");
+  };
+
+  it("should put the days beside the role, with what came off them underneath", async () => {
+    // given / when
+    await render(
+      <ContributorsTable
+        window={WINDOW}
+        contributors={[away().build(), present().build()]}
+        totalCount={2}
+        isLoading={false}
+      />,
+    );
+
+    // then
+    const [, , role, days] = cellsOf("alice");
+    expect(role).toHaveTextContent("Engineer");
+    expect(within(days).getByText("16.5")).toBeInTheDocument();
+    expect(within(days).getByText("2 holidays · 4.5 days of leave")).toBeInTheDocument();
+    // Nothing came off, so there is nothing to explain.
+    expect(cellsOf("bob")[3].textContent).toBe("23");
+  });
+
+  it("should leave the column out for a backend that sends no working days", async () => {
+    // given / when
+    await render(
+      <ContributorsTable
+        window={WINDOW}
+        contributors={[ContributorBuilder.create().build()]}
+        totalCount={1}
+        isLoading={false}
+      />,
+    );
+
+    // then
+    // A column of dashes reads as a fault, and there is nothing to read in it.
+    expect(screen.queryByText("Working days")).not.toBeInTheDocument();
+  });
+
+  it("should keep a row that brings no days last, whichever way the column is turned", async () => {
+    // given
+    // Not known is neither the most days nor the fewest.
+    const unknown = ContributorBuilder.create().withDisplayName("dora").build();
+    await render(
+      <ContributorsTable
+        window={WINDOW}
+        contributors={[unknown, away().build(), present().build()]}
+        totalCount={3}
+        isLoading={false}
+      />,
+    );
+    const names = () =>
+      within(screen.getByTestId("tableBody"))
+        .getAllByRole("row")
+        .map((row) => within(row).getAllByRole("link")[0].textContent);
+    expect(cellsOf("dora")[3].textContent).toBe("-");
+
+    // when
+    fireEvent.click(screen.getByText("Working days"));
+
+    // then
+    expect(names()).toEqual(["bob", "alice", "dora"]);
+
+    // when
+    fireEvent.click(screen.getByText("Working days"));
+
+    // then
+    expect(names()).toEqual(["alice", "bob", "dora"]);
+  });
+
+  it("should open the workings behind a score with the days it was read over", async () => {
+    // given / when
+    await render(
+      <ContributorsTable
+        window={WINDOW}
+        contributors={[away().build(), present().build()]}
+        totalCount={2}
+        isLoading={false}
+      />,
+    );
+
+    // then
+    const [, productivity] = cellsOf("alice");
+    const workings = within(productivity)
+      .getByText(/^\d+$/u)
+      .closest("[title]")
+      ?.getAttribute("title")
+      ?.split("\n");
+    expect(workings?.[0]).toBe(
+      "Over 16.5 working days: 23 weekdays less 2 holidays and 4.5 days of leave. Work on 1 day off counts as extra, on top of a full week of work.",
+    );
+    expect(workings?.[1]).toMatch(/^Commits: /u);
+  });
+
+  it("should show a dash, and the reason for it, on somebody away for the whole range", async () => {
+    // given
+    // A month of leave used to be the worst score on the table.
+    const onLeave = ContributorBuilder.create()
+      .withDisplayName("carol")
+      .withCommits(0)
+      .withWorkingTime({ weekdays: 23, leaveDays: 23 })
+      .build();
+
+    // when
+    await render(
+      <ContributorsTable
+        window={WINDOW}
+        contributors={[onLeave, present().build()]}
+        totalCount={2}
+        isLoading={false}
+      />,
+    );
+
+    // then
+    const [, productivity, , days] = cellsOf("carol");
+    const score = within(productivity).getByText("—");
+    expect(score.closest("[title]")?.getAttribute("title")).toMatch(
+      /^Over 0 working days: 23 weekdays less 23 days of leave\./u,
+    );
+    expect(within(days).getByText("23 days of leave")).toBeInTheDocument();
+  });
+
+  it("should mark somebody whose BambooHR account nobody has linked, once it is configured", async () => {
+    // given
+    // Every weekday counts for them, a month they spent away included, and
+    // nothing else on the row looks any different for it.
+    const linked = away()
+      .withIdentities([
+        { source: "vcs", sourceKey: "alice", displayName: "alice" },
+        { source: "bamboohr", sourceKey: "101", displayName: "alice" },
+      ])
+      .build();
+    const props = {
+      window: WINDOW,
+      contributors: [linked, present().build()],
+      totalCount: 2,
+      isLoading: false,
+    };
+
+    // when
+    const configured = await render(
+      <ContributorsTable {...props} capabilities={BAMBOOHR_ON} />,
+    );
+
+    // then
+    const mark = within(cellsOf("bob")[3]).getByText("no BambooHR account");
+    expect(mark).toHaveAttribute("tabindex", "0");
+    expect(mark.getAttribute("title")).toContain("on the Identities tab");
+    expect(within(cellsOf("alice")[3]).queryByText("no BambooHR account")).not.toBeInTheDocument();
+
+    // when
+    configured.unmount();
+    await render(<ContributorsTable {...props} />);
+
+    // then
+    // Without BambooHR nobody has an account there, which is not a gap.
+    expect(screen.queryByText("no BambooHR account")).not.toBeInTheDocument();
+  });
+
+  it("should say on both headings which days this install leaves out", async () => {
+    // given
+    const props = {
+      window: WINDOW,
+      contributors: [present().build()],
+      totalCount: 1,
+      isLoading: false,
+    };
+
+    // when
+    const configured = await render(
+      <ContributorsTable {...props} capabilities={BAMBOOHR_ON} />,
+    );
+
+    // then
+    expect(
+      screen.getAllByRole("img", { name: /so being away lowers nothing/u }),
+    ).toHaveLength(2);
+    expect(
+      screen.getByRole("img", { name: /which is what the productivity score divides/u }),
+    ).toBeInTheDocument();
+
+    // when
+    configured.unmount();
+    await render(<ContributorsTable {...props} />);
+
+    // then
+    // An install that cannot know who was away must not promise that it does.
+    expect(screen.queryByRole("img", { name: /lowers nothing/u })).not.toBeInTheDocument();
+    expect(
+      screen.getAllByRole("img", { name: /Holidays and leave do count as working days here/u }),
+    ).toHaveLength(2);
   });
 });

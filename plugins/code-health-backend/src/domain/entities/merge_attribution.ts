@@ -85,6 +85,18 @@ const withActor = (event: CodeHealthEvent, actor: EventActor): CodeHealthEvent =
 });
 
 /**
+ * A run credited to whoever wrote what it built, with who asked for it beside.
+ *
+ * Whose code passed and who was at work are two questions. A colleague's
+ * release tag builds a commit days after its author made it, and the author is
+ * still the one whose code passed.
+ */
+const creditRun = (event: CodeHealthEvent, author: EventActor): CodeHealthEvent => ({
+  ...withActor(event, author),
+  payload: { ...(event.payload ?? {}), requestedBy: event.actorKey },
+});
+
+/**
  * Credits merged work to the person who did it rather than to whoever merged it.
  *
  * Both providers stamp the commit a merge produces with the merger, and both
@@ -113,7 +125,8 @@ const withActor = (event: CodeHealthEvent, actor: EventActor): CodeHealthEvent =
  * A build is credited to the author of the pull request whose merge produced
  * the commit it built, else to the author of that commit as decided above, else
  * to whoever the provider says requested it — which for a direct push or a pull
- * request build is the person who pushed, and so is right anyway.
+ * request build is the person who pushed, and so is right anyway. Whoever asked
+ * for a run that is credited to somebody else is kept as `requestedBy`.
  *
  * Commits are deduplicated by identifier, first occurrence wins: a pull
  * request's own commits are collected alongside the branch history, and the
@@ -158,12 +171,12 @@ export const attributeMergedWork = (input: {
 
     const pullRequest = byMergeCommit.get(commitId);
     if (pullRequest !== undefined && pullRequest.author.actorKey !== null) {
-      return withActor(event, pullRequest.author);
+      return creditRun(event, pullRequest.author);
     }
 
     const commit = commits.get(commitId);
     if (commit !== undefined && commit.actorKey !== null) {
-      return withActor(event, actorOf(commit));
+      return creditRun(event, actorOf(commit));
     }
 
     return event;

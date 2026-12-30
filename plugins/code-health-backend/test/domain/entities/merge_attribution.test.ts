@@ -224,6 +224,30 @@ describe("attributeMergedWork", () => {
       expect(result.builds[0]?.actorKey).toBe(AUTHOR);
     });
 
+    it("should keep who asked for a run beside whoever it is credited to", () => {
+      // given
+      // A release tag builds a colleague's commit again, days after they made
+      // it. The run is theirs; that they were at work that day is not said.
+      const run: CollectedBuild = {
+        event: EventBuilder.build("succeeded")
+          .withActor(MERGER)
+          .withPayload({ branch: "1.2.3" })
+          .build(),
+        commitId: "work-sha",
+      };
+
+      // when
+      const result = attributeMergedWork({
+        commits: [commitBy(AUTHOR, "work-sha")],
+        builds: [run],
+        pullRequests: [],
+      });
+
+      // then
+      expect(result.builds[0]?.actorKey).toBe(AUTHOR);
+      expect(result.builds[0]?.payload).toEqual({ branch: "1.2.3", requestedBy: MERGER });
+    });
+
     it("should keep the requester when nothing says what the run built", () => {
       // given
       // A direct push, or a run the provider reported without a commit: the

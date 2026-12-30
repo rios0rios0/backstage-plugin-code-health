@@ -2,6 +2,7 @@ import type { HttpAuthService, SchedulerService } from "@backstage/backend-plugi
 import { InputError, NotAllowedError, NotFoundError } from "@backstage/errors";
 import {
   CODE_HEALTH_API_VERSION,
+  IDENTITY_SOURCES,
   isContributorRole,
   isExclusionReason,
   isIdentitySource,
@@ -147,6 +148,9 @@ const roleSchema = z.object({
 
 const ROLE_MESSAGE = "`role` must be one of engineer or lead";
 
+/** Read off the list itself, so a new source is named here as soon as it exists. */
+const SOURCE_MESSAGE = `\`source\` must be one of ${IDENTITY_SOURCES.join(", ")}`;
+
 /** Reads a role out of a path segment or a body, refusing anything else by name. */
 const readRole = (value: unknown): ContributorRole => {
   if (!isContributorRole(value)) throw new InputError(ROLE_MESSAGE);
@@ -163,7 +167,7 @@ const readSources = (value: unknown): readonly IdentitySource[] | undefined => {
   const values = Array.isArray(value) ? value : [value];
   const sources = values.filter(isIdentitySource);
   if (sources.length !== values.length) {
-    throw new InputError("`source` must be one of vcs, wakatime, jira or confluence");
+    throw new InputError(SOURCE_MESSAGE);
   }
   return sources;
 };
@@ -310,7 +314,7 @@ export const createCodeHealthRouter = (options: CodeHealthRouterOptions): expres
     const parsed = linkSchema.safeParse(request.body);
     if (!parsed.success) throw new InputError(parsed.error.message);
     if (!isIdentitySource(parsed.data.source)) {
-      throw new InputError("`source` must be one of vcs, wakatime, jira or confluence");
+      throw new InputError(SOURCE_MESSAGE);
     }
 
     try {
@@ -335,7 +339,7 @@ export const createCodeHealthRouter = (options: CodeHealthRouterOptions): expres
 
       const { source, sourceKey } = request.params;
       if (!isIdentitySource(source)) {
-        throw new InputError("`source` must be one of vcs, wakatime, jira or confluence");
+        throw new InputError(SOURCE_MESSAGE);
       }
 
       await options.links.unlink({ source, sourceKey });
@@ -360,7 +364,7 @@ export const createCodeHealthRouter = (options: CodeHealthRouterOptions): expres
     const parsed = exclusionSchema.safeParse(request.body);
     if (!parsed.success) throw new InputError(parsed.error.message);
     if (!isIdentitySource(parsed.data.source)) {
-      throw new InputError("`source` must be one of vcs, wakatime, jira or confluence");
+      throw new InputError(SOURCE_MESSAGE);
     }
     if (!isExclusionReason(parsed.data.reason)) {
       throw new InputError(
@@ -390,7 +394,7 @@ export const createCodeHealthRouter = (options: CodeHealthRouterOptions): expres
 
       const { source, sourceKey } = request.params;
       if (!isIdentitySource(source)) {
-        throw new InputError("`source` must be one of vcs, wakatime, jira or confluence");
+        throw new InputError(SOURCE_MESSAGE);
       }
 
       await options.exclusions.include({ source, sourceKey });

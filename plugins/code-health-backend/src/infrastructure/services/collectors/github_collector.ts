@@ -788,6 +788,7 @@ export class GithubCollector implements VcsCollector {
           createdAt: createdAt?.toISOString() ?? null,
           closedAt: closedAt?.toISOString() ?? null,
           mergeCommitSha: node.mergeCommit?.oid ?? null,
+          mergeStrategy: node.mergeCommit?.oid ? strategyOf(node) : null,
         },
       },
     ];

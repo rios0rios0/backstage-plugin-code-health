@@ -5,6 +5,7 @@ import type { ContributorIdentity } from "./identity";
 import type { JiraContributorMetrics } from "./jira_metrics";
 import type { SonarMetrics } from "./sonar_metrics";
 import type { WakaTimeMetrics } from "./wakatime_metrics";
+import type { ContributorWorkingTime } from "./working_time";
 
 /**
  * One row of the contributors dashboard, aggregated from the events inside the
@@ -205,6 +206,19 @@ export interface ContributorSummary {
   readonly claudeMetrics?: ClaudeMetrics | null;
   readonly jiraMetrics: JiraContributorMetrics | null;
   readonly confluenceMetrics: ConfluenceContributorMetrics | null;
+  /**
+   * The days this person was expected to work in the window, and the output
+   * held against them.
+   *
+   * Worked out by the backend, which knows everybody's holidays and leave and
+   * can see the whole of every week the window cuts into. Every other figure on
+   * the row stays the raw total of the window: this is what the averages and
+   * the productivity score are read from.
+   *
+   * Absent from an older backend, and from a list narrowed to one repository,
+   * where a day with nothing on it says nothing about whether it was worked.
+   */
+  readonly workingTime?: ContributorWorkingTime;
 }
 
 /**

@@ -18,11 +18,12 @@ import {
   contributorRatesOf,
   fleetContributorRatesOf,
   formatCount,
+  formatDecimal,
   formatDuration,
-  formatRate,
-  RATE_PERIODS,
   windowDaysOf,
+  WORKING_RATE_PERIODS,
 } from "@rios0rios0/backstage-plugin-code-health-common";
+import { noWorkingDayNote, workingDaysNote } from "../../domain/entities/working_days";
 import { RateDelta, RateFigure } from "./rate_comparison";
 
 const useStyles = makeStyles((theme) => ({
@@ -86,6 +87,17 @@ const rowsFor = (
 
 const TEAM = "the team";
 
+/** How many days the totals were divided by, and where that number came from. */
+const divisorNote = (
+  { workingTime }: ContributorSummary,
+  { workingDays }: ContributorRates,
+): string =>
+  workingTime === undefined
+    ? `That is ${formatDecimal(
+        workingDays,
+      )} of them, five for every seven days of the range, because this backend does not say which days they were off.`
+    : workingDaysNote("That is", workingTime);
+
 export interface ContributorRatesCardProps {
   readonly summary: ContributorSummary;
   readonly window: { readonly from: string; readonly to: string };
@@ -99,27 +111,30 @@ export interface ContributorRatesCardProps {
 }
 
 /**
- * What this person does in a day, a week and a month — and how that compares
- * with the team.
+ * What this person does in a working day, a week and a month — and how that
+ * compares with the team.
  *
  * A window total answers "how much in these three months", which is only
  * comparable against another three months. These are the same totals divided
- * by the days the window spans, which is exactly what the productivity score
- * above reads — so the figures here and the sentences behind that score are the
- * same arithmetic, and a reader who disagrees with the score can see which row
- * they disagree with.
+ * by the days this person was expected to work in it, which is exactly what
+ * the productivity score above reads — so the figures here and the sentences
+ * behind that score are the same arithmetic, and a reader who disagrees with
+ * the score can see which row they disagree with.
  *
  * Under each figure sits the team's, in the same period, and the last column
  * says how far apart the two are as a share of the team's. The team is
  * everybody the window measured, the same people the score's reference is
- * taken over, and each average is the mean over the people that row could be
- * measured on — so somebody with no WakaTime account is not a zero in the
- * team's coding time.
+ * taken over, and each average is their output over their own working days,
+ * taken over the people that row could be measured on — so somebody with no
+ * WakaTime account is not a zero in the team's coding time.
  *
- * The denominator is the window rather than the days this person was active, so
- * every figure is output per *elapsed* day. A fortnight of leave inside the
- * range lowers all of them, and the caption says so: a reader comparing two
- * people has to know which of the two questions these answer.
+ * The denominator is this person's own: the weekdays of the range less the
+ * holidays and the leave the backend knows about, so a fortnight away lowers
+ * nothing here. What is divided is not always the whole total either, because
+ * work on a day off counts only on top of a full week. Two people on one page
+ * are therefore rarely divided by the same days, and the caption prints both
+ * facts with their numbers rather than leaving a reader to wonder why the
+ * figures do not add up to the totals beside them.
  *
  * An em dash where a figure was never measured, never a zero: a provider that
  * reports no line counts has not reported a churn of nothing.
@@ -131,8 +146,18 @@ export const ContributorRatesCard = ({
   fleet,
 }: ContributorRatesCardProps) => {
   const classes = useStyles();
-  const days = windowDaysOf(window);
-  const rates = contributorRatesOf(summary, days);
+  const rates = contributorRatesOf(summary, windowDaysOf(window));
+
+  if (rates === null) {
+    return (
+      <InfoCard title="Averages">
+        <Typography variant="body2" color="textSecondary">
+          {noWorkingDayNote(summary, "there is nothing to average over")}
+        </Typography>
+      </InfoCard>
+    );
+  }
+
   const team = fleet === null ? null : fleetContributorRatesOf(fleet, summary.churnUnit);
   const rows = rowsFor(rates, capabilities);
 
@@ -148,11 +173,10 @@ export const ContributorRatesCard = ({
   return (
     <InfoCard title="Averages">
       <Typography variant="body2" color="textSecondary">
-        The same totals divided by the {formatRate(days)} days this range spans, with the
-        team&apos;s average under each figure. The productivity score reads these rates, each
-        against the team&apos;s average rate for the same period. The divisor is the range,
-        not the days this person was active, so leave or a mid-range start lowers every
-        figure here.
+        This person&apos;s totals divided by their own working days. {divisorNote(summary, rates)}{" "}
+        The productivity score reads these same rates
+        {fleet === null ? "" : ", and the team's average sits under each of them"}. The charts
+        below and the contributors table keep the raw totals, work on days off included.
       </Typography>
 
       <Box mt={2}>
@@ -160,7 +184,7 @@ export const ContributorRatesCard = ({
           <TableHead>
             <TableRow>
               <TableCell className={classes.headerCell}>Measure</TableCell>
-              {Object.values(RATE_PERIODS).map((period) => (
+              {Object.values(WORKING_RATE_PERIODS).map((period) => (
                 <TableCell key={period.id} className={classes.headerCell} align="right">
                   {period.label}
                 </TableCell>
@@ -203,8 +227,9 @@ export const ContributorRatesCard = ({
           ? "No team average was sent for this range, so nothing here is compared. "
           : `The team is the ${formatCount(fleet.people)} ${
               fleet.people === 1 ? "person" : "people"
-            } measured in this range, and each average is the mean over the people that row could be measured on. `}
-        A month is the mean Gregorian month, so twelve of them add back up to a year.
+            } measured in this range, and each average is the output of everybody that row could be measured on, over all of their working days. `}
+        A week is five working days and a month is {formatDecimal(WORKING_RATE_PERIODS.monthly.days)},
+        what a mean month holds, so twelve of them add back up to a year.
         {capabilities.confluence
           ? " Documentation written is not listed: Confluence is stored per trailing window rather than per day, so it is not a rate of the range picked above."
           : ""}

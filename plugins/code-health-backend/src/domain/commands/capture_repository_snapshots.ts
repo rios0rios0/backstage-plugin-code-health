@@ -2,9 +2,11 @@ import type { LoggerService } from "@backstage/backend-plugin-api";
 import type {
   ConfluenceContributorMetrics,
   JiraContributorMetrics,
+  JiraWindow,
   Platform,
   SonarMetrics,
 } from "@rios0rios0/backstage-plugin-code-health-common";
+import { DEFAULT_BAMBOOHR_REQUEST_BUDGET_PER_RUN } from "../entities/bamboohr_settings";
 import { addDays, daysInRange, toDay, type Day } from "../entities/day";
 import type { IdentityObserver } from "../services/identity_resolver";
 import type { IngestionSettings } from "../entities/ingestion_settings";
@@ -19,6 +21,7 @@ import {
 import type { TrackedRepository } from "../entities/tracked_repository";
 import type {
   CodeHealthStore,
+  ContributorMetricRow,
   TrackedRepositoryWithState,
 } from "../repositories/code_health_store";
 import type { ConfluenceEnricher } from "../services/confluence_enricher";
@@ -30,6 +33,7 @@ import type {
 } from "../services/snapshot_enricher";
 import type { SnapshotContext, VcsCollector } from "../services/vcs_collector";
 import type { CollectClaudeUsage } from "./collect_claude_usage";
+import type { CollectTimeOff } from "./collect_time_off";
 
 export interface SnapshotRunResult {
   readonly captured: number;
@@ -53,6 +57,8 @@ export interface SnapshotRunResult {
 
 export interface CaptureRepositorySnapshotsOptions {
   readonly claude?: CollectClaudeUsage;
+  /** Holidays and approved leave. Left out when no HR system is configured. */
+  readonly timeOff?: CollectTimeOff;
   readonly store: CodeHealthStore;
   readonly collectors: ReadonlyMap<Platform, VcsCollector>;
   readonly sonar: SonarEnricher | null;
@@ -84,6 +90,7 @@ export interface CaptureRepositorySnapshotsOptions {
    */
   readonly requestBudgets: {
     readonly claude?: number;
+    readonly bambooHr?: number;
     readonly wakaTime: number;
     readonly jira: number;
     readonly confluence: number;
@@ -108,6 +115,10 @@ const countAnnotatedSpaces = (repositories: readonly TrackedRepository[]): numbe
       return key === null ? [] : [key.toLowerCase()];
     }),
   ).size;
+
+/** Whether two spans have any time in common. All are in UTC, so they compare as text. */
+const overlap = (left: JiraWindow, right: JiraWindow): boolean =>
+  left.from < right.to && right.from < left.to;
 
 /**
  * Captures each repository's current state once a day.
@@ -157,6 +168,12 @@ export class CaptureRepositorySnapshots {
       // cannot reach more repositories than it has requests, so the same
       // number bounds both without a setting of its own.
       ...(sonar === null ? {} : { sonar: settings.requestBudgetPerRun }),
+      ...(this.options.timeOff === undefined
+        ? {}
+        : {
+            bamboohr:
+              this.options.requestBudgets.bambooHr ?? DEFAULT_BAMBOOHR_REQUEST_BUDGET_PER_RUN,
+          }),
       ...(wakaTime === null ? {} : { wakatime: this.options.requestBudgets.wakaTime }),
       ...(jira === null ? {} : { jira: this.options.requestBudgets.jira }),
       ...(confluence === null ? {} : { confluence: this.options.requestBudgets.confluence }),
@@ -275,6 +292,9 @@ export class CaptureRepositorySnapshots {
     }
     const unvisited = tracked.length - visited;
 
+    // First of the sweeps because it is the shortest, and because the days it
+    // stores decide how everybody's output is read, whoever measured it.
+    await this.options.timeOff?.run(input.now, contextFor("bamboohr"));
     const wakaTimeMembers = await this.harvestWakaTime(day, contextFor("wakatime"), input.now);
     // The Jira scan was paid for by the per-repository sweep above and is
     // cached for the run, so this slices it rather than asking again.
@@ -469,8 +489,8 @@ export class CaptureRepositorySnapshots {
    * issues once and slices them arithmetically — and it is the difference
    * between a range picker that can answer for last March and one that shows a
    * trailing window relabelled with March's dates. Days with no activity are
-   * absent rather than empty, so "nobody did anything" stays distinguishable
-   * from "not collected".
+   * not stored, so "nobody did anything" stays distinguishable from "not
+   * collected".
    */
   private async harvestJira(
     today: Day,
@@ -485,6 +505,7 @@ export class CaptureRepositorySnapshots {
       return new Map<Day, ReadonlyMap<string, JiraContributorMetrics>>();
     });
 
+    await this.dropMovedJiraRows(byDay, now);
     for (const [day, metrics] of byDay) {
       if (metrics.size === 0) continue;
       await store.saveContributorMetrics({
@@ -495,8 +516,61 @@ export class CaptureRepositorySnapshots {
       });
     }
 
-    if (byDay.size === 0) {
+    if ([...byDay.values()].every(({ size }) => size === 0)) {
       logger.debug(`no Jira activity to record for the window ending ${today}`);
+    }
+  }
+
+  /**
+   * Takes away the rows whose hours this run counted on another day.
+   *
+   * Days are cut in the working time zone. Once that setting changes, what
+   * somebody did late on a Friday leaves the Saturday it was stored on, where
+   * its old row would count it a second time, and as work on a day off. Every
+   * row names the hours it covers, and while the days are cut alike no two of
+   * them share one, so this does nothing until the setting changes.
+   *
+   * It takes nothing else away. A run speaks only for what it read: a project
+   * leaves the runs with the last entity that names it, or is cut short, and
+   * people closed the tickets there all the same.
+   */
+  private async dropMovedJiraRows(
+    byDay: ReadonlyMap<Day, ReadonlyMap<string, JiraContributorMetrics>>,
+    now: Date,
+  ): Promise<void> {
+    const { store } = this.options;
+    const days = [...byDay.keys()];
+    const from = days.at(0);
+    const to = days.at(-1);
+    if (from === undefined || to === undefined) return;
+
+    const rows = await store.listContributorMetrics<JiraContributorMetrics>({
+      source: "jira",
+      from,
+      to,
+    });
+    const hasMoved = ({
+      day,
+      contributorKey,
+      payload,
+    }: ContributorMetricRow<JiraContributorMetrics>): boolean =>
+      [addDays(day, -1), addDays(day, 1)].some((neighbour) => {
+        const counted = byDay.get(neighbour)?.get(contributorKey);
+        return counted !== undefined && overlap(counted.window, payload.window);
+      });
+
+    for (const day of new Set(rows.filter(hasMoved).map((row) => row.day))) {
+      await store.saveContributorMetrics({
+        complete: true,
+        source: "jira",
+        day,
+        capturedAt: now,
+        metrics: new Map(
+          rows
+            .filter((row) => row.day === day && !hasMoved(row))
+            .map(({ contributorKey, payload }) => [contributorKey, payload] as const),
+        ),
+      });
     }
   }
 

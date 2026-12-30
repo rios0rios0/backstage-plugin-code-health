@@ -1,10 +1,11 @@
 import { renderInTestApp } from "@backstage/test-utils";
 import type {
+  ContributorSummary,
   IntegrationCapabilities,
   SonarMetrics,
 } from "@rios0rios0/backstage-plugin-code-health-common";
 import { NO_INTEGRATIONS } from "@rios0rios0/backstage-plugin-code-health-common";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ContributorDetailPage } from "../../../src/presentation/pages/contributor_detail_page";
 import type { UseCoverageResult } from "../../../src/presentation/hooks/use_coverage";
 import { rootRouteRef } from "../../../src/routes";
@@ -12,7 +13,7 @@ import {
   ContributorBuilder,
   WakaTimeBuilder,
 } from "../../builders/contributor_builder";
-import { aTrendPoint } from "../../builders/contributor_trend_builder";
+import { anUnscoredTrendPoint, aTrendPoint } from "../../builders/contributor_trend_builder";
 import { RepositoryBuilder } from "../../builders/repository_builder";
 import { aCoverageInfo } from "../../doubles/stub_coverage_service";
 import { StubOwnershipService } from "../../doubles/stub_ownership_service";
@@ -22,8 +23,9 @@ import { aContributorTrend, StubTrendService } from "../../doubles/stub_trend_se
  * A fixed September instant, the one `trend_range.test.ts` and
  * `ingestion_reset_button.test.tsx` use and for the same reason: the page opens
  * on the last three months ending at `new Date()`, which it reads itself and no
- * test can inject, and the Averages card divides every total by the days that
- * window spans. The team's rates below are built for a 92-day window, so on the
+ * test can inject, and the Averages card divides the totals of a row that
+ * brings no working days of its own by a share of the days that window spans.
+ * The team's rates below are built for a 92-day window, so on the
  * real clock the comparison held only while the three months before today
  * added up to 92 days: green in November, red on the third of December at
  * "102% above the team", for no reason connected to the code. From the ninth
@@ -64,6 +66,8 @@ const ALL_INTEGRATIONS: IntegrationCapabilities = {
   jira: true,
   confluence: true,
 };
+
+const BAMBOOHR_ON: IntegrationCapabilities = { ...NO_INTEGRATIONS, bamboohr: true };
 
 const sonar: SonarMetrics = {
   bugs: 4,
@@ -362,7 +366,7 @@ describe("ContributorDetailPage", () => {
     // day, so its component is named as read over its own trailing window,
     // and the per-bucket chart says it carries no point of it.
     expect(
-      screen.getByText(/over Confluence's own trailing window, which the range above does not move/u),
+      screen.getByText(/over this person's working days in Confluence's own trailing window, which the range above does not move/u),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/Documentation written counts in the score above and on no point here/u),
@@ -567,5 +571,318 @@ describe("ContributorDetailPage", () => {
     // then
     await waitFor(() => expect(trendService.contributorCalls.length).toBeGreaterThan(1));
     expect(ownershipService.calls.length).toBeGreaterThan(1);
+  });
+});
+
+describe("ContributorDetailPage on days off", () => {
+  const jane = () =>
+    ContributorBuilder.create()
+      .withKey(KEY)
+      .withDisplayName("Jane Roe")
+      .withIdentities([
+        { source: "vcs", sourceKey: "jane@example.com", displayName: "Jane Roe" },
+        { source: "bamboohr", sourceKey: "101", displayName: "Jane Roe" },
+      ]);
+
+  /** The answer for a range this one row covers, in a single bucket. */
+  const aTrendOf = (summary: ContributorSummary) => {
+    const point = aTrendPoint("2026-08-03", summary);
+    return aContributorTrend({ key: KEY, summary, score: point.score, points: [point] });
+  };
+
+  it("should say which days the score and the averages were read over", async () => {
+    // given
+    // The number is only a fair one if the fortnight away is out of it, and
+    // the reader it is about has to be able to check that it is.
+    const summary = jane()
+      .withWorkingTime({ weekdays: 66, holidays: 2, leaveDays: 10, extraDaysCounted: 1 })
+      .build();
+    const trendService = new StubTrendService().withContributorTrend(aTrendOf(summary));
+
+    // when
+    await renderPage({ trendService, capabilities: BAMBOOHR_ON });
+
+    // then
+    const days =
+      "54 working days: 66 weekdays less 2 holidays and 10 days of leave. Work on 1 day off counts as extra, on top of a full week of work.";
+    expect(await screen.findByText(`Scored over ${days}`)).toBeInTheDocument();
+    expect(
+      screen.getByText((text) => text.includes(`divided by their own working days. That is ${days}`)),
+    ).toBeInTheDocument();
+  });
+
+  it("should say what is left out of the rates, as far as this install knows it", async () => {
+    // given
+    const summary = jane().withWorkingTime({ weekdays: 66 }).build();
+    const trendService = new StubTrendService().withContributorTrend(aTrendOf(summary));
+
+    // when
+    const configured = await renderPage({ trendService, capabilities: BAMBOOHR_ON });
+
+    // then
+    expect(
+      await screen.findByText(
+        /Weekends, company holidays and approved leave are not working days, so being away lowers nothing\./u,
+      ),
+    ).toBeInTheDocument();
+
+    // when
+    configured.unmount();
+    await renderPage({ trendService });
+
+    // then
+    expect(
+      await screen.findByText(/Holidays and leave do count as working days here/u),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/being away lowers nothing/u)).not.toBeInTheDocument();
+  });
+
+  it("should not say an integration joins the score when the ones configured add nothing to it", async () => {
+    // given
+    // BambooHR says who was away and Claude how many tokens were spent. Nobody
+    // is scored on either, so no weight on the card moved for them.
+    const trendService = new StubTrendService().withContributorTrend(aFullTrend());
+
+    // when
+    await renderPage({
+      trendService,
+      capabilities: { ...NO_INTEGRATIONS, bamboohr: true, claude: true },
+    });
+
+    // then
+    expect(
+      await screen.findByRole("list", { name: "Productivity score components" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/join the score/u)).not.toBeInTheDocument();
+  });
+
+  it("should say somebody was away for the whole range where their score would be", async () => {
+    // given
+    // The commit of a Saturday keeps the row on the page, and earns no score.
+    const summary = jane()
+      .withCommits(1)
+      .withWorkingTime({ weekdays: 21, leaveDays: 21, extraDaysLeftOut: 1 })
+      .build();
+    const trendService = new StubTrendService().withContributorTrend(aTrendOf(summary));
+
+    // when
+    await renderPage({ trendService, capabilities: BAMBOOHR_ON });
+
+    // then
+    const away =
+      "This person was off on every weekday of this range (0 working days: 21 weekdays less 21 days of leave), so";
+    expect(
+      await screen.findByText((text) => text.startsWith(`${away} there is no score to show.`)),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText((text) => text.startsWith(`${away} there is nothing to average over.`)),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Scored over/u)).not.toBeInTheDocument();
+  });
+
+  it("should tell a person away for the whole range from a key nobody has seen", async () => {
+    // given
+    // They recorded nothing, so the answer carries no row of theirs. The
+    // buckets still say that nothing was expected of them.
+    const away = jane().withCommits(0).withWorkingTime({ leaveDays: 5 }).build();
+    const trendService = new StubTrendService().withContributorTrend(
+      aContributorTrend({
+        key: KEY,
+        points: [aTrendPoint("2026-08-03", away), aTrendPoint("2026-08-10", away)],
+      }),
+    );
+
+    // when
+    await renderPage({ trendService, capabilities: BAMBOOHR_ON });
+
+    // then
+    expect(
+      await screen.findByText(
+        /No day of the selected range was a working day for this person/u,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "No day of this range was a working day for this person, so there is no score to show.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing was recorded under this key/u)).not.toBeInTheDocument();
+  });
+
+  it("should keep a missing version-control account as the reason there is no score", async () => {
+    // given
+    // Linking the account is something a reader can do; the leave is not.
+    const summary = jane()
+      .withIdentities([{ source: "jira", sourceKey: "acct-1", displayName: "Jane Roe" }])
+      .withWorkingTime({ leaveDays: 5 })
+      .build();
+    const trendService = new StubTrendService().withContributorTrend(aTrendOf(summary));
+
+    // when
+    await renderPage({ trendService });
+
+    // then
+    expect(
+      await screen.findByText(/No version-control account is linked to this person/u),
+    ).toBeInTheDocument();
+  });
+
+  it("should say so, and where to mend it, when no BambooHR account is linked to the person", async () => {
+    // given
+    // Every weekday of a month they spent away counts against them until
+    // somebody links one, and no figure on the page looks any different.
+    const summary = jane()
+      .withIdentities([{ source: "vcs", sourceKey: "jane@example.com", displayName: "Jane Roe" }])
+      .withWorkingTime({ weekdays: 66 })
+      .build();
+    const trendService = new StubTrendService().withContributorTrend(aTrendOf(summary));
+    const ownershipService = new StubOwnershipService().withOwnership(KEY, [KEY]);
+
+    // when
+    const configured = await renderPage({
+      trendService,
+      ownershipService,
+      capabilities: BAMBOOHR_ON,
+    });
+
+    // then
+    expect(
+      await screen.findByText(/No BambooHR account is linked to this person/u),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/so every weekday counts as a working day here/u),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Identities tab" })).toHaveAttribute(
+      "href",
+      "/identities",
+    );
+
+    // when
+    configured.unmount();
+    await renderPage({ trendService, ownershipService });
+
+    // then
+    // Without BambooHR there is no account to link, and the score card already
+    // says that leave counts here.
+    await screen.findByRole("list", { name: "Productivity score components" });
+    expect(screen.queryByText(/No BambooHR account is linked/u)).not.toBeInTheDocument();
+  });
+
+  it("should not ask for a BambooHR account the person already has", async () => {
+    // given
+    const summary = jane().withWorkingTime({ weekdays: 66 }).build();
+    const trendService = new StubTrendService().withContributorTrend(aTrendOf(summary));
+
+    // when
+    await renderPage({ trendService, capabilities: BAMBOOHR_ON });
+
+    // then
+    expect(await screen.findByText("Scored over 66 working days.")).toBeInTheDocument();
+    expect(screen.queryByText(/No BambooHR account is linked/u)).not.toBeInTheDocument();
+  });
+
+  it("should close a chart up over the days off and leave the days of work on it", async () => {
+    // given
+    // Friday, a weekend, a Monday nothing was measured on, and the Tuesday
+    // after. The weekend leaves no gap, so Friday stands alone next to Monday's
+    // and only shows because it is marked.
+    const working = () => jane().withWorkingTime({ weekdays: 1 });
+    const friday = working().build();
+    const trendService = new StubTrendService().withContributorTrend(
+      aContributorTrend({
+        key: KEY,
+        summary: friday,
+        points: [
+          aTrendPoint("2026-08-07", friday),
+          aTrendPoint("2026-08-08", jane().withCommits(0).withWorkingTime({ weekdays: 0 }).build()),
+          aTrendPoint("2026-08-09", jane().withCommits(0).withWorkingTime({ weekdays: 0 }).build()),
+          anUnscoredTrendPoint("2026-08-10", working().withCommits(0).build()),
+          aTrendPoint("2026-08-11", friday),
+        ],
+      }),
+    );
+
+    // when
+    await renderPage({ trendService, capabilities: BAMBOOHR_ON });
+
+    // then
+    const score = await screen.findByRole("img", { name: /^Productivity score from/u });
+    // Three buckets are left of the five, on either side of the middle one.
+    expect(
+      within(score)
+        .getAllByTestId("lonePoint")
+        .map((point) => Number(point.getAttribute("cx"))),
+    ).toEqual([36, 712]);
+    const commits = screen.getByRole("img", { name: /^Commits and Pull requests merged/u });
+    expect(within(commits).queryByTestId("lonePoint")).not.toBeInTheDocument();
+  });
+
+  it("should say above the charts what a daily one leaves out", async () => {
+    // given
+    // A month is charted by day, where every weekend used to be a fall to the
+    // axis and is now not there.
+    const trendService = new StubTrendService().withContributorTrend(
+      aTrendOf(jane().withWorkingTime({ weekdays: 1 }).build()),
+    );
+    const showAMonth = () =>
+      fireEvent.change(screen.getByLabelText("Trend range"), { target: { value: "months:1" } });
+
+    // when
+    const configured = await renderPage({ trendService, capabilities: BAMBOOHR_ON });
+    showAMonth();
+
+    // then
+    expect(
+      await screen.findByText(/^Weekends, holidays and leave are left off every chart/u),
+    ).toBeInTheDocument();
+
+    // when
+    configured.unmount();
+    await renderPage({ trendService });
+    showAMonth();
+
+    // then
+    expect(
+      await screen.findByText(/^Weekends are left off every chart/u),
+    ).toBeInTheDocument();
+  });
+
+  it("should say above the charts what a weekly one leaves out, where it leaves anything", async () => {
+    // given
+    const trendService = new StubTrendService().withContributorTrend(
+      aTrendOf(jane().withWorkingTime().build()),
+    );
+
+    // when
+    const configured = await renderPage({ trendService, capabilities: BAMBOOHR_ON });
+
+    // then
+    expect(
+      await screen.findByText(/^A week spent entirely on holiday or leave is left off/u),
+    ).toBeInTheDocument();
+
+    // when
+    configured.unmount();
+    await renderPage({ trendService });
+
+    // then
+    // A weekend sits inside its week, so without anybody's leave to go by a
+    // weekly chart leaves nothing out.
+    await screen.findByRole("list", { name: "Productivity score components" });
+    expect(screen.queryByText(/left off every chart/u)).not.toBeInTheDocument();
+  });
+
+  it("should claim nothing about the charts of a backend that sends no working days", async () => {
+    // given
+    // Its points say nothing about days off, so every one of them is drawn.
+    const trendService = new StubTrendService().withContributorTrend(aFullTrend());
+
+    // when
+    await renderPage({ trendService, capabilities: BAMBOOHR_ON });
+
+    // then
+    await screen.findByRole("list", { name: "Productivity score components" });
+    expect(screen.queryByText(/left off every chart/u)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Scored over/u)).not.toBeInTheDocument();
   });
 });

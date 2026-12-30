@@ -49,17 +49,22 @@ export const bucketEnd = (
   return last < windowEnd ? last : windowEnd;
 };
 
-/** The buckets a window spans, ascending, including the ones with nothing in. */
+/**
+ * The buckets a window spans, ascending, including the ones with nothing in.
+ *
+ * In UTC days unless a time zone is named, like every day in `day.ts`.
+ */
 export const bucketsInWindow = (
   from: Date,
   to: Date,
   bucket: TimeSeriesBucket,
+  timeZone?: string,
 ): Day[] => {
   const starts = new Set<Day>();
   // The window is half-open, so its last instant belongs to the previous day
   // whenever `to` lands exactly on midnight — the same day every other read
   // of the window ends on.
-  for (const day of daysInRange(toDay(from), lastDayOf(to))) {
+  for (const day of daysInRange(toDay(from, timeZone), lastDayOf(to, timeZone))) {
     starts.add(bucketStart(day, bucket));
   }
   return [...starts].sort((left, right) => left.localeCompare(right));

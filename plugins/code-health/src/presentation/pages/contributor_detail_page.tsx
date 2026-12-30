@@ -9,17 +9,22 @@ import Typography from "@material-ui/core/Typography";
 import { makeStyles } from "@material-ui/core/styles";
 import type {
   ContributorSummary,
+  ContributorTrendPoint,
   IntegrationCapabilities,
   TimeSeriesBucket,
+  TimeWindow,
 } from "@rios0rios0/backstage-plugin-code-health-common";
 import {
   CONTRIBUTOR_ROLE_DESCRIPTIONS,
   CONTRIBUTOR_ROLE_LABELS,
   catalogEntityPath,
-  enabledIntegrations,
   formatDecimal,
   formatPercent,
   measuredByVersionControl,
+  NO_INTEGRATIONS,
+  productivityComponentsFor,
+  windowDaysOf,
+  workingDaysOf,
 } from "@rios0rios0/backstage-plugin-code-health-common";
 import { useMemo } from "react";
 import { claudeTokenSeries } from "../../domain/entities/claude_insights";
@@ -34,6 +39,7 @@ import {
   commitSeries,
   hasMeasurement,
   identityLabels,
+  isOffThroughout,
   pipelineSeries,
   pullRequestSeries,
   reviewSeries,
@@ -42,6 +48,12 @@ import {
   sonarDefectSeries,
   ticketsResolvedSeries,
 } from "../../domain/entities/contributor_trend";
+import {
+  daysOffRule,
+  lacksBambooHrAccount,
+  noWorkingDayNote,
+  workingDaysNote,
+} from "../../domain/entities/working_days";
 import type {
   OwnershipService,
   TrendService,
@@ -56,6 +68,7 @@ import { StateChip } from "../components/state_chip";
 import { TrendRangePicker } from "../components/trend_range_picker";
 import type { UseCoverageResult } from "../hooks/use_coverage";
 import { useContributorTrend } from "../hooks/use_contributor_trend";
+import { useIdentitiesPath } from "../hooks/use_identities_path";
 import { useOwnedRepositories } from "../hooks/use_owned_repositories";
 import { useTrendWindow } from "../hooks/use_trend_window";
 
@@ -100,19 +113,77 @@ const SONAR_CAVEAT =
  * differently on purpose: output compared against the fleet means a quiet month
  * for the whole team is a quiet month rather than everybody's failure, while
  * reliability means the same thing whoever else is on the team.
+ *
+ * Which days count is part of the reading, and it depends on the install: one
+ * with BambooHR leaves holidays and leave out, and one without it cannot.
  */
-const PRODUCTIVITY_SUBHEADER =
-  "Output — commits, merged pull requests, churn and reviews — is read as a rate: the totals below divided by the days this range spans, each against the team's average rate over the same period, with twice that average scoring full marks. A quiet month for the whole team is then a quiet month rather than everybody's failure. The denominator is the range rather than the days this person was active, so these are figures per elapsed day: a mid-range start or a fortnight of leave lowers them. Reliability and quality — the pipeline success rate, and the gate and coverage of the code touched — are absolute. The weights are the ones for this person's role, shown beside their name: an engineer's lean on output, a lead's on reviews. Anything that could not be measured is left out rather than scored as zero, and the weight below says how much of the score survived.";
+const productivitySubheader = (capabilities: IntegrationCapabilities): string =>
+  `Output — commits, merged pull requests, churn and reviews — is read as a rate: what this person did per working day, each against the team's average rate over the same period, with twice that average scoring full marks. A quiet month for the whole team is then a quiet month rather than everybody's failure. ${daysOffRule(
+    capabilities,
+  )} Somebody who joined partway through is still divided by every working day of the range. Reliability and quality — the pipeline success rate, and the gate and coverage of the code touched — are absolute. The weights are the ones for this person's role, shown beside their name: an engineer's lean on output, a lead's on reviews. Anything that could not be measured is left out rather than scored as zero, and the weight below says how much of the score survived.`;
 
 /**
- * What the configured integrations add to the reading above.
+ * Whether a configured integration adds anything to the score.
+ *
+ * Asked of the components rather than of the flags. Claude's tokens and
+ * BambooHR's calendar are integrations too, and nobody is scored on either.
+ */
+const addsComponents = (capabilities: IntegrationCapabilities): boolean =>
+  productivityComponentsFor(capabilities).length >
+  productivityComponentsFor(NO_INTEGRATIONS).length;
+
+/**
+ * What those integrations add to the reading above.
  *
  * Said only where one is on. An install with none configured should not be told
  * about measures it has no way of collecting, and one with them on should not
  * be left to work out for itself why every weight below moved.
  */
 const INTEGRATION_SUBHEADER =
-  "Coding time and tickets resolved join the score wherever their integration is configured, read as rates against the team's average exactly as output is; documentation written joins it too, but over Confluence's own trailing window, which the range above does not move, so it is compared as a total rather than as a rate. Only how much of somebody's resolved work stayed resolved is absolute. The weights are shared out over whatever is configured, so each component below carries a smaller share than it would on its own.";
+  "Coding time and tickets resolved join the score wherever their integration is configured, read as rates against the team's average exactly as output is; documentation written joins it too, read over this person's working days in Confluence's own trailing window, which the range above does not move. Only how much of somebody's resolved work stayed resolved is absolute. The weights are shared out over whatever is configured, so each component below carries a smaller share than it would on its own.";
+
+/** Why there is no number to show, the reason somebody can act on first. */
+const unscoredMessage = (
+  summary: ContributorSummary | null,
+  points: readonly ContributorTrendPoint[],
+  window: TimeWindow,
+): string => {
+  const nothingMeasurable =
+    "Nothing measurable was recorded under this key in the selected range, so there is no score to show.";
+
+  if (summary === null) {
+    return isOffThroughout(points)
+      ? "No day of this range was a working day for this person, so there is no score to show."
+      : nothingMeasurable;
+  }
+  if (!measuredByVersionControl(summary)) {
+    return "No version-control account is linked to this person, so no score is shown: it would rest on whatever else happens to be measured, and rank somebody who writes no code against the people who do. The components below are still read.";
+  }
+  return workingDaysOf(summary, windowDaysOf(window)) <= 0
+    ? noWorkingDayNote(summary, "there is no score to show")
+    : nothingMeasurable;
+};
+
+/**
+ * What the charts leave out, said once above all of them.
+ *
+ * Null where they leave nothing out that a reader would miss: weekends sit
+ * inside a week rather than between two, so a weekly chart only ever loses a
+ * week when BambooHR says somebody was away for all of it.
+ */
+const daysOffNote = (
+  bucket: TimeSeriesBucket,
+  { bamboohr = false }: IntegrationCapabilities,
+): string | null => {
+  if (bucket === "day") {
+    return `${
+      bamboohr ? "Weekends, holidays and leave" : "Weekends"
+    } are left off every chart that has nothing to show for them, so a line runs on from one working day to the next.`;
+  }
+  return bamboohr
+    ? "A week spent entirely on holiday or leave is left off every chart that has nothing to show for it. One that was partly off keeps its totals as they are, and its tooltip says how many of its days were working days."
+    : null;
+};
 
 const COMMIT_SERIES: readonly TrendSeries[] = [
   { key: CONTRIBUTOR_SERIES.commits, label: "Commits", area: true },
@@ -204,6 +275,9 @@ const ChartCard = ({
         emptyMessage={emptyMessage}
         formatValue={formatValue}
         scaleMax={scaleMax}
+        // Days off leave these charts, so a working day is easily the only
+        // measured one between two that were not.
+        marksLonePoints
       />
     </InfoCard>
   </Grid>
@@ -329,6 +403,38 @@ const ChurnSection = ({
 };
 
 /**
+ * What it costs a person that nobody has linked their BambooHR account.
+ *
+ * Above everything else on the page, because it qualifies everything else:
+ * with the account missing, a month of leave reads as a month of working days
+ * with nothing on them, and no figure below looks any different for it.
+ */
+const MissingBambooHrPanel = () => {
+  const identitiesPath = useIdentitiesPath();
+
+  return (
+    <Box mb={2}>
+      <WarningPanel
+        severity="warning"
+        title="No BambooHR account is linked to this person"
+        message={
+          <>
+            Their holidays and leave are not known, so every weekday counts as a working day here.
+            Linking theirs on the{" "}
+            <Link component={RouterLink} to={identitiesPath}>
+              Identities tab
+            </Link>
+            , to the same catalog user as their other accounts, fixes every window already
+            collected.
+          </>
+        }
+        defaultExpanded
+      />
+    </Box>
+  );
+};
+
+/**
  * One person over the last one to six months.
  *
  * The page answers a question the contributors table cannot: not "how much did
@@ -397,6 +503,9 @@ export const ContributorDetailPage = ({
   }
 
   const bucketNote = BUCKET_NOTES[range.bucket];
+  const chartsNote = points.some((point) => point.summary.workingTime !== undefined)
+    ? daysOffNote(range.bucket, capabilities)
+    : null;
 
   return (
     <>
@@ -430,12 +539,24 @@ export const ContributorDetailPage = ({
 
       {response !== null && summary === null ? (
         <Box mb={2}>
-          <WarningPanel
-            severity="info"
-            title="Nothing was recorded under this key in the selected range"
-            message="Either the link that opened this page names an account the backend has never seen — the key of a person who has since been re-linked changes — or this is simply a period in which they recorded nothing. The charts below are the range's real zeroes, not a failure to load; widening the range is the quickest way to tell the two apart."
-          />
+          {isOffThroughout(points) ? (
+            <WarningPanel
+              severity="info"
+              title="No day of the selected range was a working day for this person"
+              message="Nothing was expected of them in it, and nothing was recorded. Pick another range to see their work."
+            />
+          ) : (
+            <WarningPanel
+              severity="info"
+              title="Nothing was recorded under this key in the selected range"
+              message="Either the link that opened this page names an account the backend has never seen — the key of a person who has since been re-linked changes — or this is simply a period in which they recorded nothing. The charts below are the range's real zeroes, not a failure to load; widening the range is the quickest way to tell the two apart."
+            />
+          )}
         </Box>
+      ) : null}
+
+      {summary !== null && lacksBambooHrAccount(summary, capabilities) ? (
+        <MissingBambooHrPanel />
       ) : null}
 
       {response === null ? null : (
@@ -444,16 +565,17 @@ export const ContributorDetailPage = ({
             <ScoreCard
               title="Productivity score"
               subheader={
-                enabledIntegrations(capabilities).length === 0
-                  ? PRODUCTIVITY_SUBHEADER
-                  : `${PRODUCTIVITY_SUBHEADER} ${INTEGRATION_SUBHEADER}`
+                addsComponents(capabilities)
+                  ? `${productivitySubheader(capabilities)} ${INTEGRATION_SUBHEADER}`
+                  : productivitySubheader(capabilities)
               }
               score={response.score}
-              emptyMessage={
-                summary !== null && !measuredByVersionControl(summary)
-                  ? "No version-control account is linked to this person, so no score is shown: it would rest on whatever else happens to be measured, and rank somebody who writes no code against the people who do. The components below are still read."
-                  : "Nothing measurable was recorded under this key in the selected range, so there is no score to show."
+              note={
+                summary?.workingTime === undefined
+                  ? undefined
+                  : workingDaysNote("Scored over", summary.workingTime)
               }
+              emptyMessage={unscoredMessage(summary, points, range.window)}
             />
           </Grid>
 
@@ -468,6 +590,14 @@ export const ContributorDetailPage = ({
                 capabilities={capabilities}
                 fleet={response.fleet}
               />
+            </Grid>
+          )}
+
+          {chartsNote === null ? null : (
+            <Grid item xs={12}>
+              <Typography variant="body2" color="textSecondary">
+                {chartsNote}
+              </Typography>
             </Grid>
           )}
 
@@ -509,7 +639,7 @@ export const ContributorDetailPage = ({
 
           <ChartCard
             title="Score over time"
-            subheader={`The productivity score each bucket earned, against the team's average rate in that same bucket. A bucket in which nothing measurable happened anywhere has no score, and the line breaks.${
+            subheader={`The productivity score each bucket earned, against the team's average rate in that same bucket. A bucket with no working day in it has no score and is left out, whatever was done in it. One in which nothing measurable happened anywhere has none either, and the line breaks.${
               capabilities.confluence
                 ? " Documentation written counts in the score above and on no point here: Confluence answers for a trailing window rather than a day, so a bucket cannot measure it."
                 : ""

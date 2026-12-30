@@ -3,6 +3,8 @@ import type {
   ContributorSummary,
   ContributorTrendPoint,
 } from "@rios0rios0/backstage-plugin-code-health-common";
+import { formatDecimal } from "@rios0rios0/backstage-plugin-code-health-common";
+import { daysSaid } from "./working_days";
 
 /**
  * One bucket as a chart reads it: the bucket's first day, and one value per
@@ -16,6 +18,8 @@ import type {
 export interface TrendValues {
   readonly day: string;
   readonly values: Readonly<Record<string, number | null>>;
+  /** What the bucket's figures have to be read with, for the tooltip. */
+  readonly note?: string;
 }
 
 /**
@@ -45,23 +49,94 @@ export const CONTRIBUTOR_SERIES = {
 /** Reads one bucket's figure for one series, or null when it was not measured. */
 type BucketValue = (point: ContributorTrendPoint) => number | null;
 
-const seriesOf = (
+/** Whether one figure is reason enough to keep a day off on a chart. */
+type WorthShowing = (value: number | null) => boolean;
+
+/** For an amount: none of it on a day off says no more than that it was a day off. */
+const wasDone: WorthShowing = (value) => value !== null && value !== 0;
+
+/**
+ * For a rate or a reading, which is null where there was nothing to read.
+ *
+ * Its zero is an answer. Every pipeline run of a Saturday failing is a success
+ * rate of zero, and the score above the charts counts those runs, so leaving
+ * the point out would hide the day that explains it.
+ */
+const wasRead: WorthShowing = (value) => value !== null;
+
+/** For the score: a bucket nobody was expected to work in has none. */
+const never: WorthShowing = () => false;
+
+/**
+ * Whether nobody expected this person to work on any day of the bucket: a
+ * weekend, a holiday, a day of leave, or a week made up of nothing else.
+ *
+ * A point from a backend that sends no working time is never one. Nothing says
+ * its days were off, and dropping it would guess.
+ */
+const isOff = ({ summary: { workingTime } }: ContributorTrendPoint): boolean =>
+  workingTime !== undefined && workingTime.workingDays <= 0;
+
+/**
+ * Whether no day of the whole range was a working day for this person.
+ *
+ * Read off the buckets because somebody away for a month usually recorded
+ * nothing in it, and the backend then sends no row of theirs to read it from.
+ */
+export const isOffThroughout = (points: readonly ContributorTrendPoint[]): boolean =>
+  points.length > 0 && points.every(isOff);
+
+/**
+ * What a reader has to know about the bucket's days to read its figures.
+ *
+ * Totals are drawn as they are, never scaled up to a full week, so a week with
+ * two days of leave in it sits below its neighbours and has to say why. A week
+ * the range itself cuts short says nothing: no day of it was off.
+ */
+const noteOf = ({ summary: { workingTime } }: ContributorTrendPoint): string | null => {
+  if (workingTime === undefined) return null;
+  const { workingDays, weekdays, holidays, leaveDays } = workingTime;
+  if (workingDays <= 0 && weekdays <= 1) return "Day off";
+  if (holidays <= 0 && leaveDays <= 0) return null;
+  return `${formatDecimal(workingDays)} of ${daysSaid(weekdays, "working day")}`;
+};
+
+/**
+ * One person's buckets as a chart reads them, without the days off nothing
+ * happened on.
+ *
+ * A weekend, a holiday or a day of leave is not a day somebody did nothing on:
+ * nobody expected anything of it. Drawn as a zero, it made a daily chart fall
+ * to the axis every Saturday and stay there through a fortnight of leave,
+ * which reads as a collapse. The point is left out instead, so the line runs
+ * from the last working day before to the first one after, while a working day
+ * with nothing on it stays a real zero.
+ *
+ * Each chart decides from its own series. A Saturday with one review on it
+ * stays on the Reviews chart, where it is work somebody did, and leaves the
+ * Commits chart, where it is a Saturday like any other.
+ */
+export const seriesOf = (
   points: readonly ContributorTrendPoint[],
   readers: Readonly<Record<string, BucketValue>>,
+  worthShowing: WorthShowing = wasDone,
 ): TrendValues[] =>
-  points.map((point) => ({
-    day: point.day,
-    values: Object.fromEntries(
+  points.flatMap((point) => {
+    const values = Object.fromEntries(
       Object.entries(readers).map(([key, read]) => [key, read(point)]),
-    ),
-  }));
+    );
+    if (isOff(point) && !Object.values(values).some(worthShowing)) return [];
+
+    const note = noteOf(point);
+    return [{ day: point.day, values, ...(note === null ? {} : { note }) }];
+  });
 
 /**
  * Commits with merged pull requests beside them.
  *
- * Both are plain counts the backend recorded for the bucket, so a bucket
- * somebody spent on holiday is a measured zero rather than a gap: the walk
- * fetched those days, and it found nothing in them.
+ * Both are plain counts the backend recorded for the bucket, so a working day
+ * with neither is a measured zero rather than a gap: the walk fetched it, and
+ * it found nothing in it.
  */
 export const commitSeries = (
   points: readonly ContributorTrendPoint[],
@@ -146,13 +221,17 @@ export const churnSeries = (
 export const pipelineSeries = (
   points: readonly ContributorTrendPoint[],
 ): TrendValues[] =>
-  seriesOf(points, {
-    [CONTRIBUTOR_SERIES.pipelineSuccessRate]: (point) => {
-      const decided =
-        point.summary.pipelineRunsSucceeded + point.summary.pipelineRunsFailed;
-      return decided === 0 ? null : point.summary.pipelineSuccessRate;
+  seriesOf(
+    points,
+    {
+      [CONTRIBUTOR_SERIES.pipelineSuccessRate]: (point) => {
+        const decided =
+          point.summary.pipelineRunsSucceeded + point.summary.pipelineRunsFailed;
+        return decided === 0 ? null : point.summary.pipelineSuccessRate;
+      },
     },
-  });
+    wasRead,
+  );
 
 /**
  * The score each bucket earned, taken from the wire rather than recomputed.
@@ -161,11 +240,15 @@ export const pipelineSeries = (
  * which the browser never receives — it holds one person's row, not everyone's
  * — so recomputing it here would silently produce a different number from the
  * one the score card shows.
+ *
+ * A bucket nobody expected this person to work in is left out whatever they
+ * did in it. It has no score, and a null there would break the line at every
+ * weekend, which reads as something the backend failed to measure.
  */
 export const scoreSeries = (
   points: readonly ContributorTrendPoint[],
 ): TrendValues[] =>
-  seriesOf(points, { [CONTRIBUTOR_SERIES.score]: (point) => point.score.value });
+  seriesOf(points, { [CONTRIBUTOR_SERIES.score]: (point) => point.score.value }, never);
 
 /**
  * Bugs and vulnerabilities in the code this person touched.
@@ -178,18 +261,26 @@ export const scoreSeries = (
 export const sonarDefectSeries = (
   points: readonly ContributorTrendPoint[],
 ): TrendValues[] =>
-  seriesOf(points, {
-    [CONTRIBUTOR_SERIES.bugs]: (point) => point.summary.sonarMetrics?.bugs ?? null,
-    [CONTRIBUTOR_SERIES.vulnerabilities]: (point) =>
-      point.summary.sonarMetrics?.vulnerabilities ?? null,
-  });
+  seriesOf(
+    points,
+    {
+      [CONTRIBUTOR_SERIES.bugs]: (point) => point.summary.sonarMetrics?.bugs ?? null,
+      [CONTRIBUTOR_SERIES.vulnerabilities]: (point) =>
+        point.summary.sonarMetrics?.vulnerabilities ?? null,
+    },
+    wasRead,
+  );
 
 export const sonarCoverageSeries = (
   points: readonly ContributorTrendPoint[],
 ): TrendValues[] =>
-  seriesOf(points, {
-    [CONTRIBUTOR_SERIES.coverage]: (point) => point.summary.sonarMetrics?.coverage ?? null,
-  });
+  seriesOf(
+    points,
+    {
+      [CONTRIBUTOR_SERIES.coverage]: (point) => point.summary.sonarMetrics?.coverage ?? null,
+    },
+    wasRead,
+  );
 
 const SECONDS_PER_HOUR = 3600;
 

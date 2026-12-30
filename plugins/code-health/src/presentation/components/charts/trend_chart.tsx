@@ -37,6 +37,7 @@ const WIDTH = 720;
 const DEFAULT_HEIGHT = 200;
 const PADDING = { top: 8, right: 8, bottom: 22, left: 36 };
 const PLOT_WIDTH = WIDTH - PADDING.left - PADDING.right;
+const LONE_POINT_RADIUS = 3;
 
 /** A y-axis top that lands on a round number, so the gridline labels read cleanly. */
 const niceCeiling = (value: number): number => {
@@ -66,6 +67,8 @@ export interface TrendPoint {
   readonly day: string;
   /** One value per series key; null where the bucket has no measurement. */
   readonly values: Readonly<Record<string, number | null>>;
+  /** What the figures have to be read with, printed under the day in the tooltip. */
+  readonly note?: string;
 }
 
 export interface TrendChartProps {
@@ -79,6 +82,11 @@ export interface TrendChartProps {
   readonly formatValue?: (value: number) => string;
   /** Fixes the scale instead of deriving it from the tallest point, e.g. 100 for a percentage. */
   readonly scaleMax?: number;
+  /**
+   * Puts a dot on a measured bucket with a gap on both sides. A line needs two
+   * ends, so without one the bucket draws nothing and reads as part of the gap.
+   */
+  readonly marksLonePoints?: boolean;
   readonly height?: number;
 }
 
@@ -116,6 +124,7 @@ export const TrendChart = ({
   ariaLabel,
   formatValue = (value) => formatDecimal(value),
   scaleMax,
+  marksLonePoints = false,
   height = DEFAULT_HEIGHT,
 }: TrendChartProps) => {
   const classes = useStyles();
@@ -262,6 +271,15 @@ export const TrendChart = ({
                   strokeLinejoin="round"
                   strokeLinecap="round"
                 />
+                {marksLonePoints && run.length === 1 ? (
+                  <circle
+                    cx={xOf(run[0])}
+                    cy={yOf(points[run[0]].values[entry.key] ?? 0)}
+                    r={LONE_POINT_RADIUS}
+                    fill={entry.color}
+                    data-testid="lonePoint"
+                  />
+                ) : null}
               </g>
             )),
           )}
@@ -321,6 +339,11 @@ export const TrendChart = ({
             <Typography variant="caption" color="textSecondary">
               {formatTrendDay(active.day)}
             </Typography>
+            {active.note === undefined ? null : (
+              <Typography variant="caption" color="textSecondary" display="block">
+                {active.note}
+              </Typography>
+            )}
             {drawn.map((entry) => {
               const value = active.values[entry.key];
               return (

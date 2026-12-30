@@ -25,6 +25,19 @@ describe("Claude usage presentation", () => {
       { day: "2026-09-02", values: { tokens: null } },
     ]);
   });
+
+  it("should leave a day off nobody used Claude on out of the token trend", () => {
+    // given
+    // A Saturday with tokens on it stays, and says what day it was; the Sunday
+    // closes up like it does on every other chart of the same page.
+    const weekend = { weekdays: 0 };
+    const spent = { ...ContributorBuilder.create().withWorkingTime(weekend).build(), claudeMetrics: measured.claudeMetrics };
+    const idle = ContributorBuilder.create().withWorkingTime(weekend).build();
+    // when
+    const series = claudeTokenSeries([aTrendPoint("2026-09-05", spent), aTrendPoint("2026-09-06", idle)]);
+    // then
+    expect(series).toEqual([{ day: "2026-09-05", values: { tokens: 190 }, note: "Day off" }]);
+  });
   it("should show total and periodic consumption with explicit scoring and time-granularity notes", async () => {
     // given
     const contributors = [measured, empty];

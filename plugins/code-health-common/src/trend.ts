@@ -7,7 +7,12 @@ import type { TimeSeriesBucket } from "./time_series";
 /**
  * One bucket of a person's history: the same row the contributors table shows,
  * aggregated over the bucket alone, and the score it earns against the fleet
- * in that same bucket. `day` is the first day of the bucket, as `YYYY-MM-DD`.
+ * in that same bucket. `day` is the first day of the bucket, as `YYYY-MM-DD`,
+ * in the time zone the backend reads working days in.
+ *
+ * A bucket the person was not expected to work in still has a point, so what
+ * was done on a day off can be shown. Its score is null, and
+ * `summary.workingTime` says how many of its days were working days.
  *
  * Carrying the whole summary rather than a hand-picked subset is deliberate:
  * a chart of any column the table has is then a chart of the same number,

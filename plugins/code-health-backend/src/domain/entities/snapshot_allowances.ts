@@ -11,6 +11,7 @@ export type SnapshotSource =
   | "claude"
   | "repositories"
   | "sonar"
+  | "bamboohr"
   | "wakatime"
   | "jira"
   | "confluence"
@@ -20,6 +21,7 @@ export const SNAPSHOT_SOURCES: readonly SnapshotSource[] = [
   "claude",
   "repositories",
   "sonar",
+  "bamboohr",
   "wakatime",
   "jira",
   "confluence",
@@ -31,6 +33,7 @@ export const SNAPSHOT_SOURCE_LABELS: Readonly<Record<SnapshotSource, string>> = 
   claude: "Claude Code",
   repositories: "The repository loop",
   sonar: "Sonar",
+  bamboohr: "BambooHR",
   wakatime: "WakaTime",
   jira: "Jira",
   confluence: "The Confluence contributor sweep",
@@ -50,6 +53,7 @@ export const SNAPSHOT_ALLOWANCE_SETTINGS: Readonly<Record<SnapshotSource, string
   claude: "codeHealth.claude.requestBudgetPerRun",
   repositories: "codeHealth.ingestion.requestBudgetPerRun",
   sonar: "codeHealth.ingestion.requestBudgetPerRun",
+  bamboohr: "codeHealth.bambooHr.requestBudgetPerRun",
   wakatime: "codeHealth.wakaTime.requestBudgetPerRun",
   jira: "codeHealth.atlassian.jira.requestBudgetPerRun",
   confluence: "codeHealth.atlassian.confluence.requestBudgetPerRun",

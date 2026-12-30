@@ -45,7 +45,7 @@ export const ClaudeUsageInsights = ({ contributors, window, fleetDailyTokens }: 
       <Typography variant="caption" color="textSecondary" component="p">
         {formatCount(people)} measured accounts or linked people. Totals include cache tokens.
         Daily reports cover the UTC dates touched by the range, not individual hours; today may be delayed or incomplete.
-        Averages divide collected tokens by all UTC dates in the range; weeks use 7 days and months use 365.25/12 days.
+        Averages divide collected tokens by all UTC dates in the range, days off included; weeks use 7 days and months use 365.25/12 days.
         Missing reports can lower these averages. An empty value means no usage report was collected for this selection.
         Token volume measures consumption, not work quality.
       </Typography>

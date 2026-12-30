@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added `codeHealth.workingTime.timeZone`, the IANA name of the zone a person''s days are read in, `UTC` by default. It decides which work falls on a weekend, a holiday or leave, and where the days of a person''s page and of the Jira figures begin, because a Friday evening in the Americas is already Saturday in UTC. It is one zone for the whole install, and repository pages, the delivery cadence and the Claude Code figures stay on UTC days'
+time: '2026-12-30T00:33:39.774296126Z'

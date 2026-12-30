@@ -18,12 +18,13 @@ application's existing **`integrations`** configuration, ingests a year of histo
 background job, and stores it in the Backstage database. The browser talks only to
 `/api/code-health` and holds no credential at all.
 
-Five optional integrations enrich that history and are absent unless configured: **Claude Code**
+Six optional integrations enrich that history and are absent unless configured: **Claude Code**
 (organization token consumption, explicitly excluded from productivity scoring), **Sonar** (through
-the community backend plugin), **WakaTime** (coding time and AI token counts), and **Jira** and
-**Confluence** (one Atlassian credential lights up both). They each identify people under their own
-account system, which is why a contributor row is a *person* rather than an account and why the
-**Identities** tab exists.
+the community backend plugin), **WakaTime** (coding time and AI token counts), **Jira** and
+**Confluence** (one Atlassian credential lights up both), and **BambooHR** (holidays and approved
+leave, which add no figure and come off the days a person's output is divided by). They each
+identify people under their own account system, which is why a contributor row is a *person* rather
+than an account and why the **Identities** tab exists.
 
 All three packages share one version and are bumped together.
 
@@ -73,7 +74,7 @@ Hexagonal: `domain/` holds entities, commands and ports; `infrastructure/` holds
 | `src/domain/commands/discover_repositories.ts` | Catalog → tracked repositories |
 | `src/domain/commands/ingest_repository_history.ts` | The two-phase background actor |
 | `src/domain/commands/capture_repository_snapshots.ts` | Daily current-state capture — the repositories the last pass never reached first — and every optional enricher's pass, each on its own allowance |
-| `src/domain/entities/snapshot_allowances.ts` | One request allowance per source of the snapshot pass — the repository loop, Sonar, WakaTime, Jira, Confluence — with what each spent, which were refused a request, and the setting that sizes each |
+| `src/domain/entities/snapshot_allowances.ts` | One request allowance per source of the snapshot pass — the repository loop, Sonar, BambooHR, WakaTime, Jira, Confluence, Claude Code — with what each spent, which were refused a request, and the setting that sizes each |
 | `src/domain/entities/person_directory.ts` | Which person an account belongs to and whether that person is measured, built per request from the link and exclusion tables; `loadPersonDirectory`, `measuredEvents` and `measuredContributorMetrics` are the one way every read applies both |
 | `src/domain/commands/reconcile_identities.ts` | The one automatic link: an account whose e-mail matches a catalog `User` |
 | `src/domain/commands/link_identity.ts` / `list_identities.ts` | The Identities screen's read and its two linking writes |
@@ -91,8 +92,14 @@ Hexagonal: `domain/` holds entities, commands and ports; `infrastructure/` holds
 | `migrations/20260925000000_metric_collection_days.js` | `code_health_metric_collection_days`: which `(source, day)` a complete report was stored for, so a day with no usage is told apart from one never collected |
 | `src/domain/commands/collect_claude_usage.ts` | The Claude Code pass: uncollected days first, then the two most recent UTC days repaired |
 | `src/infrastructure/services/claude_enricher.ts` / `claude_node.ts` | One day of the Admin API's Claude Code usage report through the gateway, paged, and validated at the boundary rather than read as zeros |
-| `src/domain/entities/bucket.ts` | Where a day's bucket starts and ends — shared by the cadence series and both trends, with the end bounded by the window so no snapshot taken after it is read |
+| `src/domain/commands/collect_time_off.ts` | The BambooHR pass: the whole retained history read at once and stored a day at a time, each day replaced whole; a failed pass stores nothing, and an answer with hardly any leave never erases what is stored |
+| `src/infrastructure/services/bamboohr_enricher.ts` / `bamboohr_node.ts` | Employees, approved leave, the who's-out calendar and company holidays through the gateway, validated at the boundary; hours turned into a share of a day, and each holiday given to the people it is for |
+| `src/domain/entities/bucket.ts` | Where a day's bucket starts and ends — shared by the cadence series and both trends, with the end bounded by the window so no snapshot taken after it is read; a person's trend passes the working time zone, everything else buckets UTC days |
 | `src/domain/entities/contributor_aggregation.ts` | The per-person accumulation the contributors list and a trend's every bucket run through, split from the naming and Sonar pass that needs the catalog |
+| `src/domain/entities/contributor_activity.ts` | `loadContributorActivity`, the one read behind the contributors list and a person's trend: what people did in a window, loaded in whole weeks and handed out by slice, each slice with everybody's working days and the output counted against them |
+| `src/domain/entities/working_calendar.ts` | Who was expected to work on which day: Monday to Friday, less the holidays and approved leave BambooHR reported, in the configured time zone and never past now |
+| `src/domain/entities/day_off_work.ts` | `weighDaysOff`, the one place work done on a weekend, a holiday or leave is decided about: counted on top of a full week, left out of any other, and told apart from work that merely landed that day |
+| `src/domain/entities/local_days.ts` | The day an instant falls on in a time zone, found by halving, because a year of a fleet is hundreds of thousands of instants |
 | `src/domain/entities/repository_summary_builder.ts` | One repository row from a snapshot and a window's events, built once for the table and once per bucket for a trend |
 | `migrations/20260910000000_owner.js` | The `owner_ref` column discovery writes the catalog's `spec.owner` to |
 | `migrations/20261116000000_declares_no_api.js` | The `declares_no_api` column discovery writes from the entity's `code-health/api-exposure: none` annotation, false for every row already stored |
@@ -100,7 +107,7 @@ Hexagonal: `domain/` holds entities, commands and ports; `infrastructure/` holds
 | `src/infrastructure/services/wakatime_enricher.ts` | Coding time and AI tokens, per member per day |
 | `src/infrastructure/services/atlassian/` | One client, the Jira enricher and the Confluence enricher |
 | `src/infrastructure/controllers/code_health_router.ts` | The read API, the capabilities probe and the identity links |
-| `docs/claude.md`, `docs/wakatime.md`, `docs/jira.md`, `docs/confluence.md` | What each integration measures, and what its provider cannot answer |
+| `docs/claude.md`, `docs/wakatime.md`, `docs/jira.md`, `docs/confluence.md`, `docs/bamboohr.md` | What each integration measures, and what its provider cannot answer |
 | `docs/attribution.md` | Who a commit, a build and a review belong to, per provider field, and what neither provider can answer |
 
 ### Frontend (`plugins/code-health`)
@@ -126,7 +133,7 @@ Hexagonal: `domain/` holds entities, commands and ports; `infrastructure/` holds
 | `src/presentation/components/insights/` | Three card sets per integration — fleet, people, repositories — each gated on its flag; `detail_links.ts` is the one place a ranked row's link to a detail page is built |
 | `src/domain/entities/time_range.ts` | Which windows are offered, bounded by coverage — rolling ranges and calendar months |
 | `src/domain/entities/trend_range.ts` | The same two shapes for a detail page, resolving a month through the tables' own `toWindow` so one month cannot mean two windows |
-| `src/presentation/components/contributor_rates_card.tsx` | What one person does in a day, a week and a month — the score's own arithmetic written out — with the team's average under every figure and how far from it the person sits |
+| `src/presentation/components/contributor_rates_card.tsx` | What one person does in a working day, a week and a month — the score's own arithmetic written out — with the team's average under every figure and how far from it the person sits |
 | `src/presentation/components/repository_rates_card.tsx` | The same card for a repository's activity, against the fleet's average over its active repositories |
 | `src/presentation/components/rate_comparison.tsx` | A figure with its average underneath, and the delta said in words; shared by both averages cards |
 | `src/presentation/components/range_picker.tsx` | One control for both, so the two can never disagree; every offered month is in the list by name |
@@ -138,7 +145,8 @@ Hexagonal: `domain/` holds entities, commands and ports; `infrastructure/` holds
 | `src/presentation/components/score_card.tsx` | A score beside the components it was folded from; the number is never drawn without them |
 | `src/presentation/components/trend_range_picker.tsx` | One to six months, bounded by what the backfill reached |
 | `src/presentation/hooks/use_trend_window.ts` | The months picked, turned into a window and the bucket `trendBucketFor` implies |
-| `src/domain/entities/contributor_trend.ts` | Turns a person's trend points into chart series, with null where a bucket measured nothing and zero where it measured nothing happening |
+| `src/domain/entities/contributor_trend.ts` | Turns a person's trend points into chart series, with null where a bucket measured nothing, zero where it measured nothing happening, and no point at all for a day off nothing happened on |
+| `src/domain/entities/working_days.ts` | What every screen says about the days behind a figure: how many there were, what came off them, what became of work on a day off, and that nobody linked a person's BambooHR account |
 | `src/presentation/hooks/use_contributor_trend.ts` / `use_owned_repositories.ts` | The contributor page's two reads |
 | `src/presentation/components/owned_repositories_card.tsx` | The repositories a person owns, worst health first, sortable and filterable on every column and paged ten at a time; and what to do when they own none |
 | `src/domain/entities/repository_trend.ts` / `src/presentation/hooks/use_repository_trend.ts` | The repository page's series and its one read; a backend 404 reads as "not tracked" rather than as a failure |
@@ -158,10 +166,11 @@ The wire contract, and the pure functions both sides have to agree on.
 | `src/api.ts` | Every request and response shape, and the plugin id both packages register under |
 | `src/number_format.ts` | The one place a figure is turned into text — `formatCount`, `formatDecimal`, `formatFixed`, `formatPercent` — in a pinned locale, so the two packages spell one number one way |
 | `src/score.ts` | What a score is — a value, the evidence behind it, the components it was folded from — and `combineScore`, which redistributes the weight of anything unmeasured |
-| `src/productivity_score.ts` | The per-person components and their nominal weights, which integration each needs, the renormalisation over the configured set, and the fleet's **mean daily rate** the relative ones are read against; `DEFAULT_PRODUCTIVITY_WEIGHTS` per role, and `parseProductivityWeights`, the one rule a set of weights is accepted by on both sides |
+| `src/productivity_score.ts` | The per-person components and their nominal weights, which integration each needs, the renormalisation over the configured set, and the fleet's **mean rate per working day** the relative ones are read against; `DEFAULT_PRODUCTIVITY_WEIGHTS` per role, and `parseProductivityWeights`, the one rule a set of weights is accepted by on both sides |
 | `src/contributor_role.ts` | The two roles a person can be scored as, their labels and descriptions, and the default — an engineer |
-| `src/contributor_rates.ts` | A window total turned into a daily, weekly and monthly rate, and the wording every rate is said in |
-| `src/fleet_rates.ts` | The team's mean daily rate for every row of the person's Averages card, built on `fleetReferenceOf` so the card and the score say one average; and `rateDeltaOf`, how far a rate sits from it |
+| `src/working_time.ts` | The working days a row's output is divided by, the part of that output held against them (`CountedOutput`), and the sentences both are explained in |
+| `src/contributor_rates.ts` | Counted output turned into a rate per working day, per week and per month, null when the window held no working day, and the wording every rate is said in |
+| `src/fleet_rates.ts` | The team's mean rate per working day for every row of the person's Averages card, built on `fleetReferenceOf` so the card and the score say one average; and `rateDeltaOf`, how far a rate sits from it |
 | `src/repository_rates.ts` | A repository's activity as rates, and the fleet's mean over its active repositories |
 | `src/repository_health_score.ts` | The per-repository components, weights and decay constants |
 | `src/trend.ts` | The bucketed point shapes, `TREND_MONTHS`, and `trendBucketFor` — day up to 45 days, week beyond |
@@ -545,7 +554,16 @@ The wire contract, and the pure functions both sides have to agree on.
   once and slices them arithmetically, so a per-day breakdown costs nothing. Confluence's written
   volume walks a page's version bodies, so slicing it per day would multiply the walks by the length
   of the window — its figures describe a trailing window, and the columns say so rather than leaving
-  a reader to assume.
+  a reader to assume. Jira's days are cut in the working time zone, and every stored row names the
+  hours it covers. That is all `dropMovedJiraRows` needs when the setting changes: a row whose hours
+  the pass counted on another day goes, or its tickets would count twice, once of them on a weekend.
+  Nothing else is ever taken off a stored day. A pass speaks only for what it read, and a project
+  leaves the passes with the last repository naming it, or is cut short by its budget, while the
+  tickets people closed there were closed all the same. So a ticket that changes hands after it was
+  counted can stay on the row of whoever had it before. Keeping one part per project in a day does
+  not fix that, and was tried: components overlap, projects are renamed, and no ticket can be taken
+  back out of a sum. It takes storing the tickets themselves. Each issue is tallied once, since a
+  project and a component of it can both be annotated and both searches return the component's.
 - **Sonar, compliance and badge history cannot be backfilled.** No provider reports what they looked
   like last March, and the `sonarqube` plugin exposes no measures-history passthrough. Those series
   begin at the first snapshot after installation, and the UI has to say so.
@@ -590,10 +608,10 @@ The wire contract, and the pure functions both sides have to agree on.
   read, and `ScoreCard` renders them beside the number rather than behind it. A view that shows only
   `score.value` is a bug, not a compact rendering.
 - **Output is a rate against the fleet's *mean* rate; reliability and quality are absolute.**
-  Commits, merged pull requests, churn and reviews are divided by the days the window spans and read
-  against the mean rate across the people the component could be measured on, with twice that mean
-  scoring full marks — so a quiet month for the whole team is a quiet month rather than everybody's
-  failure, and there is no invented "forty commits is a good month" to argue with.
+  Commits, merged pull requests, churn and reviews are divided by the person's own working days and
+  read against the mean rate across the people the component could be measured on, with twice that
+  mean scoring full marks — so a quiet month for the whole team is a quiet month rather than
+  everybody's failure, and there is no invented "forty commits is a good month" to argue with.
 
   **The mean, not the maximum.** Against the top figure one person having an extraordinary month
   pushed every colleague down for reasons that had nothing to do with them, and a single automation
@@ -601,21 +619,39 @@ The wire contract, and the pure functions both sides have to agree on.
   half, doubling it scores full, and an outlier moves the reference by its share of the headcount
   rather than setting it outright.
 
-  **A rate, not a total**, so every figure means the same thing whatever range was picked. The
-  division cancels out of the ratio, so the score is the same number either way; what it buys is the
-  wording and the Averages card, not a different result. It does **not** correct for tenure or
-  absence and must never be described as though it did: everybody is divided by the same window, so
-  somebody who joined halfway through it scores half of a colleague who worked at the same pace
-  throughout. Only a per-person active-day denominator would remove that, and it was weighed and
-  rejected — one day worked and two commits made would read as twice as productive as a steady
-  month.
-  `FleetReference` therefore carries the window's `days` alongside the rates, because a rate
-  separated from its period is a number nobody can check. The mean skips rows the component was
-  never measured on rather than counting them as zeros: a maximum ignores a wrong zero, a mean is
-  moved by every one of them. A pipeline success rate and a
-  quality gate mean the same thing whoever else is on the team, so those are read against
-  themselves. Churn is only ever compared inside its own unit — `churnUnit` decides which reference
-  a row is measured against, and a lines figure is never held up against a files figure.
+  **A rate over the person's own working days**, neither a total nor a rate over the window. The
+  denominator used to be the days the window spans, the same for everybody, so it cancelled out of
+  the ratio and every absence landed on the score: a month of leave in a quarter took a third off
+  everything the person had done in the other two. `workingDays` is the weekdays the window holds,
+  less that person's company holidays and approved leave, and never counts a day that has not
+  happened. The days come from a calendar and an HR system, **never from the person's activity**: a
+  per-person *active*-day denominator was weighed and stays rejected, because one day worked and two
+  commits made would read as twice as productive as a steady month. Tenure is still not corrected
+  for and must never be described as though it were — somebody who joined halfway through a window
+  is divided by all of its working days. Somebody with no working day in the window has no score
+  rather than a zero, and no rates either.
+
+  **An integration's figure is divided by the working days it was read for**, which are not the
+  window's: `codingDays`, `ticketDays` and `documentationDays` stand beside `workingDays`. Coding
+  time and tickets are stored a day at a time, so the last twenty-four hours, one working day by the
+  clock, hold two days of them, and the last hour holds a whole one. The day of the last pass counts
+  once more than half of it had passed. A share of it was weighed instead and is wrong: a pass at
+  midnight would put a weekend's coding over the first seconds of a Monday. WakaTime leaves a row
+  for every day it answers for, coded on or not, so the first row is where its days begin, and a
+  range reaching back to before it was connected is not averaged over the months without it. Jira
+  leaves a row only where something happened, so its days begin with the window.
+
+  The mean is **pooled**: `workingRate` divides everybody's output by everybody's working days
+  instead of averaging each person's own rate. The two were one number while everybody was divided
+  by the same window. They are not any more, and the average of rates would let one commit made on
+  the only day somebody was in weigh as much as a colleague's whole month. It skips rows the
+  component was never measured on, days and all, rather than counting them as zeros: a maximum
+  ignores a wrong zero, a mean is moved by every one of them. `FleetReference.days` is the window's
+  length and stands in only for a row with no `workingTime`, which is a row from an older backend.
+  A pipeline success rate and a quality gate mean the same thing whoever else is on the team, so
+  those are read against themselves, over everything the person ran and touched. Churn is only ever
+  compared inside its own unit — `churnUnit` decides which reference a row is measured against, and
+  a lines figure is never held up against a files figure.
 
   **A bucket's fleet is the window's people.** On a person's trend every bucket is read against the
   mean in that bucket, but the mean is taken over everybody the whole window measured, with a zero
@@ -623,13 +659,96 @@ The wire contract, and the pure functions both sides have to agree on.
   a bucket they were absent from. Taken over the active only, each bucket's mean sits above the
   headline's and the "Score over time" line sits under the number it claims to be. A zero row keeps
   churn and every integration null, so it is a measured nothing for commits, pull requests and
-  reviews and stays out of every mean nothing was recorded for.
+  reviews and stays out of every mean nothing was recorded for. It carries the working days that
+  person had in the bucket, so a colleague on leave for the whole week brings nothing and no days
+  to be nothing over, and does not lower the bar for whoever was in.
+- **Work on a day off counts on top of a full week, and is left out of any other.** A day off adds
+  nothing to the denominator, so counting its work always would pay for moving a Tuesday to a
+  Saturday, and never counting it would hide somebody who gave a release their weekend.
+  `weighDaysOff` decides per person and per Monday-to-Sunday week: when every working day of the
+  week shows activity, all the work of its days off counts and the rate goes up; when one passed
+  with nothing to show, the day off stood in for it, its work is left out, and the missed weekday
+  stays in the denominator. A week with no working day at all has no full week to come on top of,
+  so work done in the middle of a long leave is left out too. A day still going on is not missed
+  yet, and neither is one of which leave covers half or more.
+
+  The row's own totals never move: `commits` still says everything that happened.
+  `ContributorWorkingTime.counted` carries the part held against the working days beside them, for
+  the score, the averages and the fleet's mean, and `extraDaysCounted` and `extraDaysLeftOut` are
+  what let a card say where a weekend went.
+
+  The two halves of the rule ask for different proof on purpose. A *weekday* counts as worked on
+  any sign at all — a commit, a pull request opened or closed, a review, coding time, a ticket
+  touched, a run they started on a branch — because the rule takes work away from somebody, and a
+  day is only called missed when no source saw them. A *day off* counts as worked only on their own
+  acts. A build of the default branch proves neither: a nightly schedule goes on building
+  somebody's last commit through their whole holiday. Nor does a run a colleague started, by tagging
+  a release or running it again: it is credited to the author of the commit it built, and
+  `attributeMergedWork` keeps who asked for it as `requestedBy`.
+- **What lands on a day off was not necessarily done on it.** Both providers date things by the
+  merge: a squash or a rebase stamps its commits with the moment of the merge, and Azure DevOps
+  reports no time for a vote, so a review carries the moment its pull request closed. Read at face
+  value, a colleague merging on a Saturday would put Saturday work on somebody who finished on
+  Thursday, and merging during somebody's leave would take their work away. `Closings` finds the
+  pull request behind such a date. Opened before that run of days off began, it is work done at
+  work and always counts, whatever the week looked like. The same goes for a ticket that somebody
+  else moved to done, because Jira credits the assignee. A rebase writes all of its commits anew and
+  names only the last, so the others are matched by the minute, and only for a merge that can have
+  written them: after a merge commit, a squash or an abandoned pull request, a commit dated on a day
+  off was made on it.
+- **A person's days are cut in one configured time zone.** `codeHealth.workingTime.timeZone`
+  defaults to UTC, and UTC stops being harmless the moment weekends matter: a Friday evening in the
+  Americas is already Saturday there. It is one zone for the whole install; a zone per person is
+  not modelled. The working calendar, both contributor reads with their buckets, and Jira's day
+  rows use it. Repository trends and the fleet cadence stay on UTC days, so their buckets can
+  differ from a person's by those hours; Claude reports UTC dates that nothing can cut again; and
+  WakaTime's rows keep the day WakaTime put them on. Snapshots and Confluence's rows are stored
+  under the UTC date of their pass and are looked up by UTC date, or of an evening in the Americas
+  the newest ones would be missing.
+- **A person's charts leave out the days off nothing happened on.** Drawn as a zero, a weekend made
+  a daily chart fall to the axis every Saturday and a fortnight of leave looked like a collapse.
+  `seriesOf` drops such a bucket per chart, so a Saturday with one review stays on the Reviews chart
+  and leaves the Commits chart, while a working day with nothing on it stays a real zero. The score
+  line drops every bucket without a working day, because it has no score there. Totals are never
+  scaled up: a week with two days of leave sits below its neighbours and its tooltip says why. A
+  repository's charts leave nothing out, because a repository has no days off.
+- **A BambooHR pass stores a whole answer or nothing.** Part of one says that people were at work
+  when nobody knows whether they were, so a failed request, a login page or a list that breaks off
+  ends the pass and keeps what is stored. BambooHR also leaves out what the key's owner may not see
+  instead of refusing, so an answer with leave for one person or nobody never replaces the stored
+  leave of more than that, nor does one with leave for fewer than half of the people stored. Where
+  it cannot be told who a holiday is for, the day is given: one withheld by mistake is a working
+  day somebody is marked down for.
+- **Leave is read from the requests and from the who's-out calendar, and both are needed.** A key
+  is shown the requests its owner may see, for a manager those of their own reports, and nothing
+  says that the rest were left out. The calendar has everybody's, in whole days, without the kind
+  and without the people who have left. They share the request's id, so the hours win wherever
+  there are any and a kind that is ignored does not come back through the calendar. The newer
+  `/api/v1/whos-out` is no replacement: it leaves out the same requests.
+- **Of a day off, only its length and whether it was a holiday are kept.** The kind of leave is
+  read, because `ignoredTimeOffTypes` could not work otherwise, and dropped on the spot. Reasons,
+  notes and approvers are never stored, logged or sent to a browser, and an error's own text is
+  logged only when the plugin wrote it, since a provider's error can quote an employee record.
+- **The Identities tab counts BambooHR's unlinked accounts instead of listing them.** Every other
+  source reports an account because somebody used it, so an unlinked one is work for the screen.
+  BambooHR names the whole company, and listing it would bury the rows that need a decision. The
+  source filter lists them, and one that was linked or excluded stays.
+- **Whole weeks are read around a window, and nothing outside it reaches a row.** Whether a
+  Saturday counts is a statement about the five days before it, so a range opening on that Saturday
+  has to give the answer a range holding the week gives. `loadContributorActivity` reads from the
+  Monday on or before the window to the Sunday on or after it, decides, and clips every slice back.
+  Leave alone is read from further back, from the earliest opening of a pull request closed in those
+  weeks: whether it was opened before somebody left depends on when they left, not on where the range
+  opens.
+  A read scoped to one repository carries no `workingTime`: one repository is not where anybody
+  spends a whole day, and its events cannot tell a missed weekday from one spent on another.
 - **A window's last day is the day before `to` when `to` is midnight.** The events query is
   half-open on instants, but snapshots and the per-day WakaTime and Jira rows are read by inclusive
   day, and a calendar month resolves to a `to` at the first instant of the next month. Converting
   that with `toDay` read the first of October into September — one snapshot and one day of measures
   the window never covered — in the tables, on both detail pages and in the last bucket alike.
   `lastDayOf` in `day.ts` is the one conversion every read uses, and `bucketsInWindow` uses it too.
+  Both take the time zone the days are cut in, and midnight means midnight there.
 - **The productivity score follows the same integration rule its columns do.** Coding time, tickets
   resolved and documentation written join it on the same relative terms as output, and how much of
   somebody's resolved work stayed resolved joins it as an absolute; each exists only where its
@@ -643,9 +762,10 @@ The wire contract, and the pure functions both sides have to agree on.
   still distinct from absent: an account nobody has linked says so by name ("no Jira account is
   linked to this person"), which is the one cause of a missing figure somebody can go and fix.
   Documentation written is the exception to "in the same window": Confluence is stored per window,
-  not per day, so that component's detail names Confluence's trailing window rather than the range
-  picked, and the per-bucket scores on a person's page are folded with Confluence switched off —
-  otherwise the "Score over time" line would sit permanently below the headline it claims to be.
+  not per day, so that component is divided by the working days of Confluence's trailing window, its
+  detail names that window rather than the range picked, and the per-bucket scores on a person's
+  page are folded with Confluence switched off — otherwise the "Score over time" line would sit
+  permanently below the headline it claims to be.
 - **What was not measured is left out, never scored as zero.** A repository with no Sonar project
   has an unknown quality gate, not a failing one; somebody whose pipeline never ran has no success
   rate, not a bad one. `combineScore` drops an unmeasured component and shares its weight among the

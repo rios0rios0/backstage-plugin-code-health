@@ -35,8 +35,20 @@ the whole window. A score is a rate against the team's mean rate over the same p
 week beside one exceptional week reads as a quiet week rather than as a collapse. The fleet in a
 bucket is the window's people: somebody quiet in a bucket is a measured zero there rather than a row
 left out of the mean, so the line under the headline is the same quantity as the headline. A bucket
-the person did nothing in still gets a point — an all-zero row carrying their name — because
-closing over a fortnight off would draw it as a shorter, busier month.
+the person did nothing in still gets a point — an all-zero row carrying their name — so that a quiet
+week is told apart from one the plugin knows nothing about.
+
+Every row of a person, on the table and in each bucket, carries a `workingTime`: the weekdays it
+spans, the holidays and the leave that came off them, the working days left, the working days each
+integration was read for, and the part of the row's output that is counted against those days. Only
+a listing narrowed to one repository leaves it out, because nobody's working day can be told from
+one repository. A bucket with no working day in it — a weekend on a daily trend, or a week of
+vacation on a weekly one — has a `null` score, and the page leaves it off the charts unless the
+person worked in it. The `README.md` at the root of the repository explains the rule for work done
+on a day off.
+
+The buckets of a person's trend start and end in `codeHealth.workingTime.timeZone`. Those of a
+repository's stay on UTC days.
 
 Sonar, compliance and badge figures on a trend come from the most recent daily snapshot at or before
 each bucket's last day, filled forward when a snapshot task missed a run. None of them can be
@@ -122,6 +134,8 @@ the provider cannot answer:
 - [Claude Code](docs/claude.md) — optional organization token consumption, daily history,
   identity linking and exclusions; informational and excluded from productivity scores
 - [Confluence](docs/confluence.md) — pages, written volume, comments and page views
+- [BambooHR](docs/bamboohr.md) — company holidays and approved leave, taken off the days a person's
+  output is divided by; it adds no figure of its own
 
 These sources report people under account systems that agree with neither each other nor the catalog, so
 a contributor row is a **person** rather than an account. The `Identities` screen is where an account

@@ -67,7 +67,13 @@ describe("readCodeHealthSettings", () => {
     const capabilities = integrationCapabilitiesOf(read({}));
 
     // then
-    expect(capabilities).toEqual({ wakatime: false, jira: false, confluence: false, claude: false });
+    expect(capabilities).toEqual({
+      wakatime: false,
+      jira: false,
+      confluence: false,
+      claude: false,
+      bamboohr: false,
+    });
   });
 
   it("should light up WakaTime on the key alone", () => {
@@ -119,6 +125,7 @@ describe("readCodeHealthSettings", () => {
 
     // when / then
     expect(integrationCapabilitiesOf(settings)).toEqual({
+      bamboohr: false,
       claude: false,
       wakatime: false,
       jira: true,
@@ -376,6 +383,127 @@ describe("readCodeHealthSettings", () => {
 
     // then
     expect(settings.sonar.enabled).toBe(true);
+  });
+
+  describe("working time", () => {
+    it("should read days in UTC unless told where the team works", () => {
+      // given / when / then
+      expect(read({}).workingTime.timeZone).toBe("UTC");
+      expect(
+        read({ codeHealth: { workingTime: { timeZone: "America/New_York" } } }).workingTime.timeZone,
+      ).toBe("America/New_York");
+    });
+
+    it("should fall back to UTC for a zone nobody recognises, and say so", () => {
+      // given
+      const logger = new RecordingLogger();
+      const config = new ConfigReader({
+        codeHealth: { workingTime: { timeZone: "Atlantis/Capital" } },
+      });
+
+      // when
+      const settings = readCodeHealthSettings(config, logger);
+
+      // then
+      expect(settings.workingTime.timeZone).toBe("UTC");
+      expect(logger.at("warn")).toEqual([
+        "ignoring `codeHealth.workingTime.timeZone` Atlantis/Capital: it is not an IANA time zone name, so working days are read in UTC",
+      ]);
+    });
+
+    it("should read a blank zone as none", () => {
+      // given / when / then
+      expect(read({ codeHealth: { workingTime: { timeZone: "  " } } }).workingTime.timeZone).toBe(
+        "UTC",
+      );
+    });
+  });
+
+  describe("BambooHR", () => {
+    const apiKey = "fixture-token-placeholder";
+
+    it("should be off by default", () => {
+      // given / when
+      const settings = read({});
+
+      // then
+      expect(settings.bambooHr).toEqual({
+        baseUrl: null,
+        apiKey: null,
+        ignoredTimeOffTypes: [],
+        requestBudgetPerRun: 100,
+      });
+      expect(integrationCapabilitiesOf(settings).bamboohr).toBe(false);
+    });
+
+    it.each(["acme", "acme.bamboohr.com", "https://acme.bamboohr.com/", " ACME ", "https://acme.bamboohr.com/home"])(
+      "should find the company's site from %j",
+      (companyDomain) => {
+        // given / when
+        const settings = read({ codeHealth: { bambooHr: { companyDomain, apiKey } } });
+
+        // then
+        expect(settings.bambooHr.baseUrl).toBe("https://acme.bamboohr.com");
+        expect(integrationCapabilitiesOf(settings).bamboohr).toBe(true);
+      },
+    );
+
+    it.each(["https://acme.example.com", "acme.bamboohr.com.example.com", "user@acme", "-acme"])(
+      "should refuse to send the key anywhere but BambooHR (%j)",
+      (companyDomain) => {
+        // given
+        const logger = new RecordingLogger();
+        const config = new ConfigReader({ codeHealth: { bambooHr: { companyDomain, apiKey } } });
+
+        // when
+        const settings = readCodeHealthSettings(config, logger);
+
+        // then
+        expect(settings.bambooHr.baseUrl).toBeNull();
+        expect(integrationCapabilitiesOf(settings).bamboohr).toBe(false);
+        expect(logger.at("warn")).toHaveLength(1);
+        expect(logger.at("warn")[0]).toContain("codeHealth.bambooHr.companyDomain");
+        expect(logger.at("warn")[0]).not.toContain(apiKey);
+      },
+    );
+
+    it("should need both the company and the key", () => {
+      // given / when / then
+      // Half a credential collects nothing, and a dashboard that said the
+      // integration was on would promise days off nobody is reading.
+      const noKey = read({ codeHealth: { bambooHr: { companyDomain: "acme" } } });
+      const blankKey = read({ codeHealth: { bambooHr: { companyDomain: "acme", apiKey: "  " } } });
+      const noCompany = read({ codeHealth: { bambooHr: { apiKey } } });
+
+      for (const settings of [noKey, blankKey, noCompany]) {
+        expect(integrationCapabilitiesOf(settings).bamboohr).toBe(false);
+      }
+    });
+
+    it("should read the types that are not time away and the request allowance", () => {
+      // given / when
+      const settings = read({
+        codeHealth: {
+          bambooHr: {
+            companyDomain: "acme",
+            apiKey,
+            ignoredTimeOffTypes: [" Work from home ", "  ", "Travel"],
+            requestBudgetPerRun: 20,
+          },
+        },
+      });
+
+      // then
+      expect(settings.bambooHr.ignoredTimeOffTypes).toEqual(["Work from home", "Travel"]);
+      expect(settings.bambooHr.requestBudgetPerRun).toBe(20);
+    });
+
+    it("should reject an allowance of nothing", () => {
+      // given / when / then
+      expect(
+        read({ codeHealth: { bambooHr: { requestBudgetPerRun: 0 } } }).bambooHr.requestBudgetPerRun,
+      ).toBe(100);
+    });
   });
 
   describe("administrators", () => {

@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed coding time and resolved tickets being averaged over the hours a short range spans although both are stored a day at a time, so that under a productivity score the last hour could read `144h a day`: both are now averaged over the working days they were read for, and a range that reaches back to before WakaTime was connected is no longer averaged over the months without it'
+time: '2026-12-30T01:57:37.028658643Z'

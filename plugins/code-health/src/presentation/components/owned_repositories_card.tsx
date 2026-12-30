@@ -27,7 +27,8 @@ import {
 } from "@rios0rios0/backstage-plugin-code-health-common";
 import { useMemo, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
-import { repositoryDetailRouteRef, rootRouteRef } from "../../routes";
+import { repositoryDetailRouteRef } from "../../routes";
+import { useIdentitiesPath } from "../hooks/use_identities_path";
 import {
   CI_FILTER_OPTIONS,
   COMPLIANCE_FILTER_OPTIONS,
@@ -386,12 +387,8 @@ export const OwnedRepositoriesCard = ({
   error,
 }: OwnedRepositoriesCardProps) => {
   const classes = useStyles();
-  const rootPath = useRouteRef(rootRouteRef);
+  const identitiesPath = useIdentitiesPath();
   const graded = useMemo(() => gradeRepositories(repositories), [repositories]);
-
-  // The tab lives directly under the plugin root; the trailing slash a route ref
-  // may or may not carry would otherwise double up in the middle of the path.
-  const identitiesPath = `${rootPath().replace(/\/$/u, "")}/identities`;
 
   const body = () => {
     if (error !== null) {

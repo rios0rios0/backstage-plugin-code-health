@@ -8,11 +8,14 @@ import { screen, within } from "@testing-library/react";
 import { ContributorRatesCard } from "../../../src/presentation/components/contributor_rates_card";
 import { ContributorBuilder, WakaTimeBuilder } from "../../builders/contributor_builder";
 
-/** Thirty days, so a daily rate is a thirtieth of the total and a monthly one just over it. */
+/** Thirty days from a Saturday, so four whole weeks of work and five weekends' worth of rest. */
 const THIRTY_DAYS = {
   from: "2026-08-01T00:00:00.000Z",
   to: "2026-08-31T00:00:00.000Z",
 };
+
+/** Somebody who worked all twenty weekdays of those thirty days. */
+const aRow = () => ContributorBuilder.create().withWorkingTime({ weekdays: 20 });
 
 const ALL_INTEGRATIONS: IntegrationCapabilities = {
   wakatime: true,
@@ -33,9 +36,10 @@ const jiraMetrics = {
   reopened: 0,
 };
 
-/** A team averaging four fifths of a commit a day, with nobody on WakaTime. */
+/** A team averaging four fifths of a commit a working day, with nobody on WakaTime. */
 const aFleet = (overrides: Partial<ContributorFleetRates> = {}): ContributorFleetRates => ({
   days: 30,
+  workingDays: 80,
   people: 4,
   commits: 0.8,
   pullRequestsOpened: 0.5,
@@ -52,7 +56,7 @@ const aFleet = (overrides: Partial<ContributorFleetRates> = {}): ContributorFlee
 const renderCard = (props: Partial<React.ComponentProps<typeof ContributorRatesCard>> = {}) =>
   renderInTestApp(
     <ContributorRatesCard
-      summary={ContributorBuilder.create().withCommits(30).build()}
+      summary={aRow().withCommits(20).build()}
       window={THIRTY_DAYS}
       capabilities={NO_INTEGRATIONS}
       fleet={null}
@@ -72,7 +76,7 @@ const cellsOn = (label: string): HTMLElement[] => {
   return within(row).getAllByRole("cell").slice(1);
 };
 
-/** The per-day, per-week and per-month figures printed on a row. */
+/** The figures printed on a row for a working day, a week and a month. */
 const figuresOn = (label: string): string[] =>
   cellsOn(label)
     .slice(0, 3)
@@ -88,31 +92,129 @@ const teamFiguresOn = (label: string): string[] =>
 const comparisonOn = (label: string): string => cellsOn(label)[3]?.textContent ?? "";
 
 describe("ContributorRatesCard", () => {
-  it("should divide each total by the days the range spans, for a day, a week and a month", async () => {
+  it("should divide each total by the person's own working days, for a day, a week and a month", async () => {
     // given
-    // Thirty commits over thirty days: one a day, seven a week, and a mean
-    // Gregorian month's worth — 30.44 — rather than thirty, so twelve monthly
+    // Thirty-two commits, and sixteen days to make them in: twenty weekdays
+    // less a holiday and three days of leave. Two a day, ten in a week of five
+    // days, and a mean month's worth — 21.74 working days — so twelve monthly
     // figures add back up to a year.
-    await renderCard();
+    await renderCard({
+      summary: ContributorBuilder.create()
+        .withCommits(32)
+        .withWorkingTime({ weekdays: 20, holidays: 1, leaveDays: 3 })
+        .build(),
+    });
 
     // when
     const figures = figuresOn("Commits");
 
     // then
-    expect(figures).toEqual(["1", "7", "30.4"]);
-    expect(screen.getByText(/divided by the 30 days this range spans/u)).toBeInTheDocument();
+    expect(figures).toEqual(["2", "10", "43.5"]);
+    expect(
+      screen.getAllByRole("columnheader").map((heading) => heading.textContent),
+    ).toEqual(["Measure", "Per working day", "Per week", "Per month", "Against the team"]);
+    expect(
+      screen.getByText(/That is 16 working days: 20 weekdays less 1 holiday and 3 days of leave\./u),
+    ).toBeInTheDocument();
+  });
+
+  it("should count work on a day off only as far as the row does, and say so", async () => {
+    // given
+    // A weekend on top of a full week, and a Saturday that stood in for a
+    // Friday. The five commits of that Saturday are on the row and not in its
+    // rates, and a reader dividing the one by the days would never get the
+    // other without being told.
+    await renderCard({
+      summary: ContributorBuilder.create()
+        .withCommits(45)
+        .withWorkingTime({
+          weekdays: 20,
+          extraDaysCounted: 2,
+          extraDaysLeftOut: 1,
+          counted: { commits: 40 },
+        })
+        .build(),
+    });
+
+    // when
+    const figures = figuresOn("Commits");
+
+    // then
+    expect(figures).toEqual(["2", "10", "43.5"]);
+    expect(
+      screen.getByText(/Work on 2 days off counts as extra, on top of a full week of work\./u),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Work on 1 day off is left out/u)).toBeInTheDocument();
+    expect(
+      screen.getByText(/keep the raw totals, work on days off included/u),
+    ).toBeInTheDocument();
+  });
+
+  it("should take five days in seven on both sides from a backend that sends no working days", async () => {
+    // given
+    // Thirty commits over thirty days, and a team averaged over the same
+    // thirty. Both are brought to working days here, so the comparison is the
+    // one that backend would have printed.
+    await renderCard({
+      summary: ContributorBuilder.create().withCommits(30).build(),
+      fleet: aFleet({ workingDays: undefined }),
+    });
+
+    // when
+    const figures = figuresOn("Commits");
+
+    // then
+    expect(figures).toEqual(["1.4", "7", "30.4"]);
+    expect(teamFiguresOn("Commits")).toEqual(["1.12", "5.6", "24.4"]);
+    expect(comparisonOn("Commits")).toBe("25% above the team");
+    expect(
+      screen.getByText(/That is 21\.4 of them, five for every seven days of the range/u),
+    ).toBeInTheDocument();
+  });
+
+  it("should say the person was away, rather than average over nothing, when no weekday is left", async () => {
+    // given
+    // A column of zeros would say they came in for a month and did nothing.
+    await renderCard({
+      summary: ContributorBuilder.create()
+        .withWorkingTime({ weekdays: 20, leaveDays: 20 })
+        .build(),
+      fleet: aFleet(),
+    });
+
+    // when
+    const message = screen.getByText(/so there is nothing to average over/u);
+
+    // then
+    expect(message).toHaveTextContent(
+      "This person was off on every weekday of this range (0 working days: 20 weekdays less 20 days of leave), so there is nothing to average over.",
+    );
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("should not call a range of one weekend an absence", async () => {
+    // given / when
+    await renderCard({
+      summary: ContributorBuilder.create().withWorkingTime({ weekdays: 0 }).build(),
+      window: { from: "2026-08-01T00:00:00.000Z", to: "2026-08-03T00:00:00.000Z" },
+    });
+
+    // then
+    expect(
+      screen.getByText("This range holds no weekday, so there is nothing to average over."),
+    ).toBeInTheDocument();
   });
 
   it("should group every figure past a thousand, the team's average and the comparison with it", async () => {
     // given
-    // The monthly column is where this bites: 9,180 commits over thirty days
-    // is 9,313.9 a month, which ungrouped is five digits a reader counts
-    // rather than reads — and the team's 24.4 beneath it turns the comparison
+    // The monthly column is where this bites: 9,180 commits over twenty days
+    // is 9,979.2 a month, which ungrouped is five digits a reader counts
+    // rather than reads — and the team's 17.4 beneath it turns the comparison
     // into a counting exercise. The delta has no ceiling either: against a
-    // team averaging four fifths of a commit a day, 306 a day is well past a
+    // team averaging four fifths of a commit a day, 459 a day is well past a
     // thousand percent.
     await renderCard({
-      summary: ContributorBuilder.create().withCommits(9180).build(),
+      summary: aRow().withCommits(9180).build(),
       fleet: aFleet(),
     });
 
@@ -120,9 +222,9 @@ describe("ContributorRatesCard", () => {
     const figures = figuresOn("Commits");
 
     // then
-    expect(figures).toEqual(["306", "2,142", "9,313.9"]);
-    expect(teamFiguresOn("Commits")).toEqual(["0.8", "5.6", "24.4"]);
-    expect(comparisonOn("Commits")).toBe("38,150% above the team");
+    expect(figures).toEqual(["459", "2,295", "9,979.2"]);
+    expect(teamFiguresOn("Commits")).toEqual(["0.8", "4", "17.4"]);
+    expect(comparisonOn("Commits")).toBe("57,275% above the team");
   });
 
   it("should print the team's figure under each of the person's, in the same period", async () => {
@@ -137,30 +239,32 @@ describe("ContributorRatesCard", () => {
     // then
     expect(team.map((element) => element.textContent)).toEqual([
       "team 0.8",
-      "team 5.6",
-      "team 24.4",
+      "team 4",
+      "team 17.4",
     ]);
   });
 
   it("should say how far above or below the team each rate sits", async () => {
     // given
     // One commit a day against the team's four fifths is a quarter above;
-    // eight merged pull requests over thirty days is 0.27 a day against 0.25,
-    // which rounds to seven percent above.
+    // eight merged pull requests over twenty days is 0.4 a day against 0.25,
+    // and ten reviews over them is half of the one a day the team gives.
     await renderCard({ fleet: aFleet() });
 
     // when / then
     expect(comparisonOn("Commits")).toBe("25% above the team");
-    expect(comparisonOn("Pull requests merged")).toBe("7% above the team");
-    expect(comparisonOn("Reviews given")).toBe("67% below the team");
-    expect(screen.getByText("25% above the team")).toHaveAttribute("data-direction", "above");
-    expect(screen.getByText("67% below the team")).toHaveAttribute("data-direction", "below");
+    expect(comparisonOn("Pull requests merged")).toBe("60% above the team");
+    expect(comparisonOn("Reviews given")).toBe("50% below the team");
+    const markedOn = (label: string) =>
+      within(cellsOn(label)[3]).getByText(/the team$/u).getAttribute("data-direction");
+    expect(markedOn("Commits")).toBe("above");
+    expect(markedOn("Reviews given")).toBe("below");
   });
 
   it("should call a rate that matches the team level", async () => {
     // given
     await renderCard({
-      summary: ContributorBuilder.create().withCommits(24).build(),
+      summary: aRow().withCommits(16).build(),
       fleet: aFleet(),
     });
 
@@ -174,15 +278,15 @@ describe("ContributorRatesCard", () => {
     // a zero would report a team that never opens an editor, and comparing
     // against nothing says nothing.
     await renderCard({
-      summary: ContributorBuilder.create()
-        .withWakaTimeMetrics(WakaTimeBuilder.create().withTotalSeconds(108_000).build())
+      summary: aRow()
+        .withWakaTimeMetrics(WakaTimeBuilder.create().withTotalSeconds(72_000).build())
         .build(),
       capabilities: ALL_INTEGRATIONS,
       fleet: aFleet(),
     });
 
     // when / then
-    expect(figuresOn("Coding time")).toEqual(["1h", "7h", "30h 26m"]);
+    expect(figuresOn("Coding time")).toEqual(["1h", "5h", "21h 44m"]);
     expect(teamFiguresOn("Coding time")).toEqual(["—", "—", "—"]);
     expect(comparisonOn("Coding time")).toBe("—");
   });
@@ -207,6 +311,9 @@ describe("ContributorRatesCard", () => {
     expect(comparisonOn("Commits")).toBe("—");
     expect(teamFiguresOn("Commits")).toEqual(["—", "—", "—"]);
     expect(screen.getByText(/No team average was sent for this range/u)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/the team's average sits under each of them/u),
+    ).not.toBeInTheDocument();
   });
 
   it("should print an em dash where a figure was never measured and a zero where nothing happened", async () => {
@@ -214,7 +321,7 @@ describe("ContributorRatesCard", () => {
     // A provider that reports no churn has not reported a churn of nothing,
     // while no commits in the range is a real measurement of none.
     await renderCard({
-      summary: ContributorBuilder.create().withCommits(0).withoutChurn().build(),
+      summary: aRow().withCommits(0).withoutChurn().build(),
       fleet: aFleet(),
     });
 
@@ -235,7 +342,7 @@ describe("ContributorRatesCard", () => {
     // which of the two it is printing rather than calling both "churn", and a
     // files figure is never held up against a mean of lines.
     await renderCard({
-      summary: ContributorBuilder.create().withFileChurn(60).build(),
+      summary: aRow().withFileChurn(40).build(),
       fleet: aFleet({ changedFiles: 1 }),
     });
 
@@ -243,18 +350,18 @@ describe("ContributorRatesCard", () => {
     const files = figuresOn("Files changed");
 
     // then
-    expect(files).toEqual(["2", "14", "60.9"]);
+    expect(files).toEqual(["2", "10", "43.5"]);
     expect(comparisonOn("Files changed")).toBe("100% above the team");
     expect(rowLabelled("Net lines")).toBeUndefined();
   });
 
   it("should list coding time and tickets only for the integrations configured", async () => {
     // given
-    // Thirty hours over thirty days is an hour a day, said as a duration rather
-    // than as a count of seconds; fifteen tickets is one every other day.
+    // Twenty hours over twenty days is an hour a day, said as a duration rather
+    // than as a count of seconds; fifteen tickets is three every four days.
     await renderCard({
-      summary: ContributorBuilder.create()
-        .withWakaTimeMetrics(WakaTimeBuilder.create().withTotalSeconds(108_000).build())
+      summary: aRow()
+        .withWakaTimeMetrics(WakaTimeBuilder.create().withTotalSeconds(72_000).build())
         .withJiraMetrics(jiraMetrics)
         .build(),
       capabilities: ALL_INTEGRATIONS,
@@ -266,11 +373,11 @@ describe("ContributorRatesCard", () => {
     const tickets = figuresOn("Tickets resolved");
 
     // then
-    expect(codingTime).toEqual(["1h", "7h", "30h 26m"]);
-    expect(teamFiguresOn("Coding time")).toEqual(["30m", "3h 30m", "15h 13m"]);
+    expect(codingTime).toEqual(["1h", "5h", "21h 44m"]);
+    expect(teamFiguresOn("Coding time")).toEqual(["30m", "2h 30m", "10h 52m"]);
     expect(comparisonOn("Coding time")).toBe("100% above the team");
-    expect(tickets).toEqual(["0.5", "3.5", "15.2"]);
-    expect(comparisonOn("Tickets resolved")).toBe("50% below the team");
+    expect(tickets).toEqual(["0.75", "3.75", "16.3"]);
+    expect(comparisonOn("Tickets resolved")).toBe("25% below the team");
   });
 
   it("should leave the integration rows out when nothing is configured", async () => {
@@ -278,7 +385,7 @@ describe("ContributorRatesCard", () => {
     // Gated on configuration, not on the row: a row carrying coding time on an
     // install with WakaTime switched off is not a reason to draw the row.
     await renderCard({
-      summary: ContributorBuilder.create()
+      summary: aRow()
         .withWakaTimeMetrics(WakaTimeBuilder.create().build())
         .withJiraMetrics(jiraMetrics)
         .build(),
@@ -299,7 +406,7 @@ describe("ContributorRatesCard", () => {
     // WakaTime is on, but nobody has linked an account to this person: the
     // figure is unmeasured, not zero.
     await renderCard({
-      summary: ContributorBuilder.create().withJiraMetrics(null).build(),
+      summary: aRow().withJiraMetrics(null).build(),
       capabilities: ALL_INTEGRATIONS,
     });
 

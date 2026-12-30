@@ -130,7 +130,7 @@ describe("GetContributorTrend", () => {
 
   it("should still emit a point for a bucket the person did nothing in", async () => {
     // given
-    // Closing over a quiet fortnight would draw it as a shorter, busier month.
+    // Closing over a quiet day at work would draw a shorter, busier week.
     const { store, discovered } = await seed();
     const [repository] = discovered;
     await ingest(store, repository.id, [
@@ -234,11 +234,13 @@ describe("GetContributorTrend", () => {
     });
 
     // then
-    // Two and four commits over four days: a half and one a day, so three
-    // quarters — and the same figure the score's own sentence was built from.
+    // Two and four commits, over three working days each: the window's fourth
+    // day is a Saturday. One a working day, and the same figure the score's own
+    // sentence was built from.
     expect(trend.fleet.people).toBe(2);
     expect(trend.fleet.days).toBe(4);
-    expect(trend.fleet.commits).toBeCloseTo(0.75, 10);
+    expect(trend.fleet.workingDays).toBe(6);
+    expect(trend.fleet.commits).toBeCloseTo(1, 10);
     expect(trend.fleet.codingSeconds).toBeNull();
     expect(
       trend.score?.components.find((component) => component.id === "commits")?.detail,
@@ -289,8 +291,8 @@ describe("GetContributorTrend", () => {
     await ingest(store, repository.id, [
       commit(repository.id, "2026-08-06T10:00:00.000Z", "dev@example.com"),
       commit(repository.id, "2026-08-06T11:00:00.000Z", "dev@example.com"),
-      commit(repository.id, "2026-08-08T10:00:00.000Z", "other@example.com"),
-      commit(repository.id, "2026-08-08T11:00:00.000Z", "other@example.com"),
+      commit(repository.id, "2026-08-07T10:00:00.000Z", "other@example.com"),
+      commit(repository.id, "2026-08-07T11:00:00.000Z", "other@example.com"),
     ]);
 
     // when
@@ -303,15 +305,15 @@ describe("GetContributorTrend", () => {
     // then
     // Two against the other person's zero on the 6th: the mean is one, twice
     // that is two, so full marks — not the half that being alone would score.
-    // Zero against two on the 8th is nothing, and a day neither did anything
+    // Zero against two on the 7th is nothing, and a day neither did anything
     // in has no mean to read against at all.
     const commits = (day: string) =>
       trend.points.find((point) => point.day === day)?.score.components.find(
         (component) => component.id === "commits",
       );
     expect(commits("2026-08-06")?.normalized).toBe(1);
-    expect(commits("2026-08-08")?.normalized).toBe(0);
-    expect(commits("2026-08-07")?.normalized).toBeNull();
+    expect(commits("2026-08-07")?.normalized).toBe(0);
+    expect(commits("2026-08-05")?.normalized).toBeNull();
   });
 
   it("should not read the day a window ends at the start of", async () => {
@@ -415,6 +417,47 @@ describe("GetContributorTrend", () => {
       trend.points.find((point) => point.day === day)?.summary.sonarMetrics?.bugs;
     expect(bugsOn("2026-08-06")).toBe(7);
     expect(bugsOn("2026-08-08")).toBe(1);
+  });
+
+  it("should not lose the newest Sonar measure in the evening west of UTC", async () => {
+    // given
+    // Nine in the evening on the sixth in New York is the seventh in UTC, and
+    // the pass that has just run filed its snapshot under the seventh.
+    const { store, discovered } = await seed();
+    const [repository] = discovered;
+    await snapshot(
+      store,
+      repository.id,
+      "2026-08-05",
+      aPayload({ sonarMetrics: aSonar({ bugs: 7 }) }),
+    );
+    await snapshot(
+      store,
+      repository.id,
+      "2026-08-07",
+      aPayload({ sonarMetrics: aSonar({ bugs: 1 }) }),
+    );
+    await ingest(store, repository.id, [
+      commit(repository.id, "2026-08-05T15:00:00.000Z", "dev@example.com"),
+      commit(repository.id, "2026-08-06T15:00:00.000Z", "dev@example.com"),
+    ]);
+
+    // when
+    const trend = await new GetContributorTrend({ store, timeZone: "America/New_York" }).run({
+      key: "vcs:dev@example.com",
+      from: new Date("2026-08-05T04:00:00.000Z"),
+      to: new Date("2026-08-07T01:00:00.000Z"),
+      bucket: "day",
+    });
+
+    // then
+    expect(
+      trend.points.map(({ day, summary }) => [day, summary.sonarMetrics?.bugs]),
+    ).toEqual([
+      ["2026-08-05", 7],
+      ["2026-08-06", 1],
+    ]);
+    expect(trend.summary?.sonarMetrics?.bugs).toBe(1);
   });
 
   it("should answer a key nothing was recorded under with a null summary", async () => {

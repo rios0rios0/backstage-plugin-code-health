@@ -469,6 +469,7 @@ describe("codeHealthPlugin", () => {
       // then
       expect(response.status).toBe(200);
       expect(response.body.integrations).toEqual({
+        bamboohr: false,
         wakatime: false,
         claude: false,
         jira: false,
@@ -484,6 +485,21 @@ describe("codeHealthPlugin", () => {
       // then
       expect(response.status).toBe(200);
       expect(response.body.integrations.claude).toBe(true);
+      expect(JSON.stringify(response.body)).not.toContain("fixture-token-placeholder");
+    });
+
+    it("should expose the BambooHR capability without exposing its API key", async () => {
+      // given
+      const { server } = await startBackend([], {
+        bambooHr: { companyDomain: "acme", apiKey: "fixture-token-placeholder" },
+      });
+
+      // when
+      const response = await request(server).get("/api/code-health/v1/capabilities");
+
+      // then
+      expect(response.status).toBe(200);
+      expect(response.body.integrations.bamboohr).toBe(true);
       expect(JSON.stringify(response.body)).not.toContain("fixture-token-placeholder");
     });
 
@@ -503,6 +519,7 @@ describe("codeHealthPlugin", () => {
 
       // then
       expect(response.body.integrations).toEqual({
+        bamboohr: false,
         wakatime: true,
         claude: false,
         jira: true,
@@ -600,6 +617,9 @@ describe("codeHealthPlugin", () => {
 
       // then
       expect(response.status).toBe(400);
+      expect(response.body.error.message).toBe(
+        "`source` must be one of claude, vcs, wakatime, jira, confluence, bamboohr",
+      );
     });
 
     it("should reject a `linked` filter that is not a boolean", async () => {

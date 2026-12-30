@@ -59,7 +59,7 @@ export class InMemoryCodeHealthStore implements CodeHealthStore {
   private snapshots = new Map<string, RepositorySnapshot>();
   private contributorMeasures = new Map<
     string,
-    { source: IntegrationId; day: Day; contributorKey: string; payload: unknown }
+    { source: IntegrationId; day: Day; contributorKey: string; capturedAt: Date; payload: unknown }
   >();
   private identities = new Map<string, IdentityRecord>();
   private identityLinks = new Map<string, IdentityLinkRecord>();
@@ -239,6 +239,7 @@ export class InMemoryCodeHealthStore implements CodeHealthStore {
         source: options.source,
         day: options.day,
         contributorKey,
+        capturedAt: options.capturedAt,
         payload,
       });
     }
@@ -258,6 +259,7 @@ export class InMemoryCodeHealthStore implements CodeHealthStore {
       .map((row) => ({
         day: row.day,
         contributorKey: row.contributorKey,
+        capturedAt: row.capturedAt,
         payload: row.payload as T,
       }));
   }

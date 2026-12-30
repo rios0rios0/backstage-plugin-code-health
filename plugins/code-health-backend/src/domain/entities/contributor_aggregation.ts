@@ -5,6 +5,8 @@ import type {
   ConfluenceContributorMetrics,
   ContributorIdentity,
   ContributorSummary,
+  ContributorWorkingTime,
+  CountedOutput,
   CoverageScope,
   DirectoryUser,
   JiraContributorMetrics,
@@ -184,6 +186,56 @@ const churnScopeOf = (totals: ContributorTotals, unit: ChurnUnit): ChurnScope =>
     none: 0,
   };
   return { measured: measuredIn[unit], unmeasured: totals.commits - measuredIn[unit] };
+};
+
+/** A total over the accounts that reported one, or null when none did. */
+const measuredTotal = <T>(parts: readonly T[], pick: (part: T) => number): number | null =>
+  parts.length === 0 ? null : parts.reduce((total, part) => total + pick(part), 0);
+
+/**
+ * What of somebody's output is held against their working days: all of it, less
+ * what they did on days off that stood in for a working day.
+ *
+ * Taken off rather than added up a second time. What is left out is a few
+ * weekends, and everything else is the whole window.
+ *
+ * Churn stays in the unit the row is in, and its scope with it. Taking the
+ * weekends off cannot turn a row measured in lines into one measured in files,
+ * and a figure in another unit than the reference it is read against would be
+ * no figure at all.
+ */
+export const countedOutput = (
+  totals: ContributorTotals = empty(),
+  leftOut: ContributorTotals = empty(),
+): CountedOutput => {
+  const unit = churnUnitOf(totals);
+  const scope = churnScopeOf(totals, unit);
+  const scopeLeftOut = churnScopeOf(leftOut, unit);
+  const codingSeconds = measuredTotal(totals.wakaTime, (part) => part.totalSeconds);
+  const issuesResolved = measuredTotal(totals.jira, (part) => part.issuesResolved);
+  const linesLeftOut = leftOut.linesAdded - leftOut.linesDeleted;
+
+  return {
+    commits: totals.commits - leftOut.commits,
+    pullRequestsOpened: totals.pullRequestsOpened - leftOut.pullRequestsOpened,
+    pullRequestsMerged: totals.pullRequestsMerged - leftOut.pullRequestsMerged,
+    reviewsGiven: totals.reviewsGiven - leftOut.reviewsGiven,
+    linesOfCode: Math.max(0, totals.linesAdded - totals.linesDeleted - linesLeftOut),
+    changedFiles: totals.changedFiles - leftOut.changedFiles,
+    churnScope: {
+      measured: scope.measured - scopeLeftOut.measured,
+      unmeasured: scope.unmeasured - scopeLeftOut.unmeasured,
+    },
+    pipelineRuns: totals.pipelineRuns - leftOut.pipelineRuns,
+    codingSeconds:
+      codingSeconds === null
+        ? null
+        : codingSeconds - (measuredTotal(leftOut.wakaTime, (part) => part.totalSeconds) ?? 0),
+    issuesResolved:
+      issuesResolved === null
+        ? null
+        : issuesResolved - (measuredTotal(leftOut.jira, (part) => part.issuesResolved) ?? 0),
+  };
 };
 
 /**
@@ -462,7 +514,19 @@ export interface ContributorSummaryContext {
   /** Catalog users for the linked keys, from a lookup bounded by who turned up. */
   readonly users: ReadonlyMap<string, DirectoryUser>;
   readonly sonarByRepository: ReadonlyMap<string, SonarMetrics>;
+  /**
+   * The days each person was expected to work, and what they produced against
+   * them. Left out of a read of one repository, which is not where anybody
+   * spends a whole working day.
+   */
+  readonly workingTimeOf?: WorkingTimeOf;
 }
+
+/** One person's working time, given everything they did in the same window. */
+export type WorkingTimeOf = (
+  person: string,
+  totals?: ContributorTotals,
+) => ContributorWorkingTime;
 
 /** Turns the accumulated totals into the rows the contributors table shows. */
 export const aggregateContributorSummaries = (
@@ -529,6 +593,9 @@ export const aggregateContributorSummaries = (
         claudeMetrics: mergeClaudeMetrics(totals.claude),
         jiraMetrics: mergeJiraContributorMetrics(totals.jira),
         confluenceMetrics: mergeConfluence(totals.confluence),
+        ...(context.workingTimeOf === undefined
+          ? {}
+          : { workingTime: context.workingTimeOf(key, totals) }),
       };
     })
     .sort((left, right) => right.commits - left.commits);
@@ -536,11 +603,13 @@ export const aggregateContributorSummaries = (
 /**
  * A row for somebody who did nothing at all in a period.
  *
- * A bucket a person was absent from still gets a point, so a chart shows the
- * quiet fortnight as a trough rather than closing over it. `identity` carries
- * whatever the whole window already knows about them — their name, their photo,
- * their catalog user — because a point labelled with a bare person key in the
- * middle of a series labelled with a name reads as a second person.
+ * A bucket a person was quiet in still gets a point. `workingTime` is what says
+ * whether they were quiet at work or away from it: the first is a trough the
+ * chart draws, and the second is no working day, which it leaves out.
+ * `identity` carries whatever the whole window already knows about them — their
+ * name, their photo, their catalog user — because a point labelled with a bare
+ * person key in the middle of a series labelled with a name reads as a second
+ * person.
  */
 export const zeroContributorSummary = (
   key: string,
@@ -548,6 +617,7 @@ export const zeroContributorSummary = (
     ContributorSummary,
     "displayName" | "avatarUrl" | "profileUrl" | "entityRef" | "identities" | "role"
   >,
+  workingTime?: ContributorWorkingTime,
 ): ContributorSummary => ({
   key,
   displayName: identity?.displayName ?? key,
@@ -580,4 +650,5 @@ export const zeroContributorSummary = (
   claudeMetrics: null,
   jiraMetrics: null,
   confluenceMetrics: null,
+  ...(workingTime === undefined ? {} : { workingTime }),
 });

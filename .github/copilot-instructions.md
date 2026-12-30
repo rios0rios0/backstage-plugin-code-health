@@ -15,10 +15,11 @@ application's `integrations` configuration, ingests a year of history in a rate-
 job, and stores it in the Backstage database. The browser talks only to `/api/code-health` and holds
 no credential.
 
-Five optional integrations enrich that history and are absent unless configured: **Claude Code**
+Six optional integrations enrich that history and are absent unless configured: **Claude Code**
 (organization token consumption, excluded from productivity scoring), **Sonar** (through
-the community backend plugin), **WakaTime** (coding time and AI token counts), and **Jira** and
-**Confluence** (one Atlassian credential lights up both). Each identifies people under its own
+the community backend plugin), **WakaTime** (coding time and AI token counts), **Jira** and
+**Confluence** (one Atlassian credential lights up both), and **BambooHR** (holidays and approved
+leave, taken off the days a person's output is divided by). Each identifies people under its own
 account system, which is why a contributor row is a *person* rather than an account and why the
 **Identities** tab exists. `PersonDirectory` resolves accounts to people through a link table on
 *read*, so correcting a link is retroactive across every window ever collected. It answers the
@@ -65,6 +66,7 @@ plugins/code-health-backend/src/
   infrastructure/services/collectors/                 Azure DevOps and GitHub
   infrastructure/services/atlassian/                  one client, the Jira and Confluence enrichers
   infrastructure/services/wakatime_enricher.ts
+  infrastructure/services/bamboohr_enricher.ts        holidays and approved leave
   plugin.ts
 
 plugins/code-health/src/
@@ -141,17 +143,17 @@ GET  /access                      POST /ingestion/reset        POST /refresh
   shares its weight among the rest, and `evidence` says how much survived. Never default a missing
   figure to zero: "we do not know" and "they did badly" are different claims, on rows people are
   evaluated by. Productivity reads output (commits 20%, merged PRs 20%, churn 10%, reviews 15%) as a
-  **rate against the fleet's mean rate** — each total over the window's days, against the mean
-  across the rows the component could be measured on, with `FLEET_RATE_CEILING` (2) times that mean
-  scoring full marks — and reliability/quality absolutely (pipeline 15%, gate 10%, coverage 10%);
-  churn is only compared inside its own `churnUnit`. The mean, not the maximum: one outlier used to
-  flatten a whole team. `fleetReferenceOf(rows, days)` carries the window's days, and the per-bucket
-  scores pass that bucket's own length. Where an
-  integration is **configured**, it adds components on the same terms — coding time 10%, tickets
-  resolved 15% and documentation written 10% relative (the last over Confluence's trailing window,
-  never the picked one, and left out of per-bucket scores), tickets that stayed done 5% absolute — and
-  `productivityComponentsFor(capabilities, weights)` renormalises every weight over the enabled set, so those
-  percentages are nominal (1.40 with all three on, making commits ~14%). Pass
+  **rate against the fleet's mean rate** — each person's counted output over their own working days,
+  against everybody's over everybody's (`workingRate`) across the rows the component could be
+  measured on, with `FLEET_RATE_CEILING` (2) times that mean scoring full marks — and
+  reliability/quality absolutely (pipeline 15%, gate 10%, coverage 10%); churn is only compared
+  inside its own `churnUnit`. The mean, not the maximum: one outlier used to flatten a whole team.
+  Where an integration is **configured**, it adds components on the same terms — coding time 10%,
+  tickets resolved 15% and documentation written 10% relative (the last over the working days of
+  Confluence's trailing window, never the picked one, and left out of per-bucket scores), tickets
+  that stayed done 5% absolute — and `productivityComponentsFor(capabilities, weights)` renormalises
+  every weight over the enabled set, so those percentages are nominal (1.40 with all three on,
+  making commits ~14%). Pass
   `IntegrationCapabilities` to `computeProductivityScore`; never infer it from whether a row carries
   a value, and never write a share out by hand — build the sentence from that function. Those
   percentages are the **engineer's**; every row carries a `role`, and `computeProductivityScore`
@@ -163,6 +165,31 @@ GET  /access                      POST /ingestion/reset        POST /refresh
   is absolute throughout (gate 15%, coverage 15%, defects 10%, duplication 5%, debt 5%, branch build
   10%, build success 10%, policy 10%, docs 5%, review coverage 10%, PRs landed 5%). The two Sonar
   components on a person describe the repositories they changed, not the code they wrote.
+- **A person's output is divided by their own working days, never by the window and never by the days
+  they were active.** `ContributorSummary.workingTime` carries them: weekdays, less the holidays and
+  approved leave BambooHR reported, up to now. With none there is no score, rather than a zero. A row
+  without the field comes from an older backend and is read over five sevenths of the window. Tenure
+  is not corrected for.
+- **Work on a day off counts only on top of a full week.** `weighDaysOff` keeps the work of a
+  weekend, a holiday or leave when every working day of that Monday-to-Sunday week shows activity,
+  and leaves it out otherwise. `workingTime.counted` holds what is left for the score, the averages
+  and the fleet's mean; the row's own totals never change. A pull request opened before the days off
+  and merged by somebody else during them is not work done on one, and always counts.
+- **A person's days start and end in `codeHealth.workingTime.timeZone`** (`UTC` by default): the
+  working calendar, the contributor reads and their buckets, and Jira's day rows. Repository trends,
+  the fleet cadence, the ingestion and Claude's reports stay on UTC days. `loadContributorActivity`
+  is the only read behind a person's figures; it loads whole weeks around a window and clips them
+  back, because whether a Saturday counts depends on the five days before it.
+- **A person's charts leave out days off nothing happened on.** `seriesOf` in `contributor_trend.ts`
+  drops them per chart; a working day with nothing on it stays a zero. Repository charts drop nothing.
+- **A BambooHR pass stores a whole answer or nothing**, a day at a time, over the whole retained
+  history. Only the share of the day somebody was away and whether it was a holiday are kept: never
+  the kind of leave, its reason or its notes, and no log line quotes an answer. An answer with leave
+  for one person, for nobody or for fewer than half of the people stored never replaces stored
+  leave, because BambooHR leaves out what the key's owner may not see instead of refusing.
+- **Leave comes from the requests, and from the who's-out calendar where the key's owner cannot see
+  the request.** The two share the request's id. The calendar has everybody's leave in whole days,
+  without its kind and without the people who left; the newer `/api/v1/whos-out` is no replacement.
 - **Every table pages through `PaginationControls`, and it is always drawn** — repositories,
   contributors, identities and the owned-repositories card — with one shared list of page sizes.
   Hiding it below one page is what made the contributors table look unpaginated.
@@ -287,8 +314,8 @@ GET  /access                      POST /ingestion/reset        POST /refresh
   dropped and the release ships the stale lockfile, repaired by hand afterwards. See
   `AGENTS.md` > Release.
 - **The snapshot pass gives every source a request allowance of its own** (`SnapshotAllowances`):
-  the repository loop and Sonar spend `ingestion.requestBudgetPerRun`, and WakaTime, Jira and
-  Confluence each spend the `requestBudgetPerRun` in their own block — Confluence's space reports
+  the repository loop and Sonar spend `ingestion.requestBudgetPerRun`, and BambooHR, WakaTime, Jira
+  and Confluence each spend the `requestBudgetPerRun` in their own block — Confluence's space reports
   spend `requestBudgetPerSpace` per annotated space on top. Do not put them back on one
   budget — the enrichers used to spend it before the first repository was captured, and one large
   Confluence space starved the loop for the same repositories every night. The loop takes the
