@@ -3,16 +3,46 @@ import type {
   ContributorIdentity,
   ContributorRole,
   ContributorSummary,
+  ContributorWorkingTime,
+  CountedOutput,
   JiraContributorMetrics,
   SonarMetrics,
   WakaTimeAiMetrics,
   WakaTimeMetrics,
 } from "@rios0rios0/backstage-plugin-code-health-common";
+import { countedOutputOf } from "@rios0rios0/backstage-plugin-code-health-common";
 
 let counter = 0;
 
+/** What a test says about a person's days; everything it leaves out is a plain week. */
+type WorkingTimeOverrides = Partial<Omit<ContributorWorkingTime, "counted">> & {
+  readonly counted?: Partial<CountedOutput>;
+};
+
+/**
+ * Five weekdays, all of them worked, with everything on the row counted.
+ *
+ * The working days follow from the weekdays and what came off them unless a
+ * test names them, so a fixture cannot carry a sum that does not add up.
+ */
+const workingTimeOf = (
+  row: ContributorSummary,
+  { weekdays = 5, holidays = 0, leaveDays = 0, counted, ...rest }: WorkingTimeOverrides,
+): ContributorWorkingTime => ({
+  workingDays: weekdays - holidays - leaveDays,
+  weekdays,
+  holidays,
+  leaveDays,
+  extraDaysCounted: 0,
+  extraDaysLeftOut: 0,
+  documentationDays: null,
+  ...rest,
+  counted: { ...countedOutputOf(row), ...counted },
+});
+
 export class ContributorBuilder {
   private props: ContributorSummary;
+  private workingTime: WorkingTimeOverrides | null = null;
 
   constructor() {
     counter += 1;
@@ -208,8 +238,21 @@ export class ContributorBuilder {
     return this;
   }
 
+  /**
+   * The days the row is held against. A row without them is one from a backend
+   * that predates them.
+   *
+   * Resolved in `build`, so a test may name the figures and the days in either
+   * order and still have the first counted against the second.
+   */
+  withWorkingTime(overrides: WorkingTimeOverrides = {}): this {
+    this.workingTime = overrides;
+    return this;
+  }
+
   build(): ContributorSummary {
-    return { ...this.props };
+    if (this.workingTime === null) return { ...this.props };
+    return { ...this.props, workingTime: workingTimeOf(this.props, this.workingTime) };
   }
 }
 

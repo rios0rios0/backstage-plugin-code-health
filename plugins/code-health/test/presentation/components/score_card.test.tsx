@@ -86,6 +86,41 @@ describe("ScoreCard", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
   });
 
+  it("should say under the number what else it rests on, and nothing once there is no number", () => {
+    // given
+    const note =
+      "Scored over 17 working days: 23 weekdays less 2 holidays and 4 days of leave.";
+
+    // when
+    const { rerender } = render(
+      <ScoreCard
+        title="Productivity"
+        score={aScore()}
+        note={note}
+        emptyMessage="Nothing measured."
+      />,
+    );
+
+    // then
+    expect(screen.getByText(note)).toBeInTheDocument();
+
+    // when
+    rerender(
+      <ScoreCard
+        title="Productivity"
+        score={aScore({ value: null })}
+        note={note}
+        emptyMessage="Nothing measured."
+      />,
+    );
+
+    // then
+    // The message in the number's place is what there is to say; a sentence
+    // about what was scored would contradict it.
+    expect(screen.getByText("Nothing measured.")).toBeInTheDocument();
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+  });
+
   it("should show only the message when there is no score at all", () => {
     // given / when
     render(<ScoreCard title="Health" score={null} emptyMessage="Nobody by that key." />);

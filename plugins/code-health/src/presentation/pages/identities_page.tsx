@@ -67,7 +67,41 @@ const filterableSources = (capabilities: IntegrationCapabilities): IdentitySourc
   ...(capabilities.wakatime ? (["wakatime"] as const) : []),
   ...(capabilities.jira ? (["jira"] as const) : []),
   ...(capabilities.confluence ? (["confluence"] as const) : []),
+  ...(capabilities.bamboohr === true ? (["bamboohr"] as const) : []),
 ];
+
+/**
+ * Whether a row says no more than that somebody works here.
+ *
+ * Every other source reports an account because somebody used it, so one that
+ * nobody has linked is work for this screen. BambooHR names the whole company,
+ * people who never touch a repository included, and listing all of them would
+ * bury the few rows that need a decision. One that was linked or excluded has
+ * had its decision, and stays.
+ */
+const isCompanyListing = ({ identity, link, exclusion }: IdentityRow): boolean =>
+  identity.source === "bamboohr" && link === null && exclusion === null;
+
+/**
+ * How many of those the listing leaves out, and what brings them back.
+ *
+ * The source filter offers BambooHR only while it is configured, and the
+ * accounts it reported outlive that — so on an install that switched it off,
+ * the way to see them is the other control.
+ */
+const companyListingNote = (
+  hidden: number,
+  { bamboohr = false }: IntegrationCapabilities,
+): string => {
+  const one = hidden === 1;
+  return `${formatCount(hidden)} BambooHR account${one ? "" : "s"} nobody has linked ${
+    one ? "is" : "are"
+  } not listed: BambooHR names everybody in the company, measured here or not. ${
+    bamboohr
+      ? "Pick BambooHR in the source filter"
+      : "Turn off “Only accounts nobody has linked”"
+  } to see ${one ? "it" : "them"}.`;
+};
 
 /**
  * The three answers the measurement filter can give.
@@ -209,6 +243,10 @@ const columnsFor = (actions: RowActions): DataTableColumn<IdentityRow>[] => [
  * a judgement made by a heuristic is a merge nobody asked for and nobody can
  * see. So the heuristic ranks, and a person decides.
  *
+ * BambooHR identifies people its own way too, and measures nobody. An account
+ * there is linked for the days off it carries: without one, a person is
+ * divided by every weekday of a month they spent away.
+ *
  * The other half of the screen is the accounts that are not people being
  * measured: the build service a platform performs merges as, the bot that opens
  * dependency pull requests, an outside contributor to a public repository,
@@ -292,9 +330,19 @@ export const IdentitiesPage = ({
     [isLoading, searchUsers, link, unlink, exclude, include],
   );
 
+  // Only on the view the screen opens with. Asking for BambooHR, or for every
+  // account there is, gets exactly that.
+  const hidesCompanyListing = unlinkedOnly && source === "";
+  const listed = useMemo(
+    () =>
+      hidesCompanyListing ? identities.filter((row) => !isCompanyListing(row)) : identities,
+    [identities, hidesCompanyListing],
+  );
+  const hiddenCount = identities.length - listed.length;
+
   const table = useTable({
     features: dataTableFeatures,
-    data: identities,
+    data: listed,
     columns,
     state: { sorting, columnFilters },
     onSortingChange: setSorting,
@@ -304,8 +352,8 @@ export const IdentitiesPage = ({
   });
 
   const sources = filterableSources(capabilities);
-  const unlinkedCount = identities.filter((row) => row.link === null).length;
-  const excludedCount = identities.filter((row) => row.exclusion !== null).length;
+  const unlinkedCount = listed.filter((row) => row.link === null).length;
+  const excludedCount = listed.filter((row) => row.exclusion !== null).length;
 
   return (
     <>
@@ -315,11 +363,21 @@ export const IdentitiesPage = ({
         <InfoCard title="Why this exists">
           <Typography variant="body2">
             Every system here identifies people differently — a commit author address or a
-            login, a WakaTime username, an Atlassian account id — and only a shared e-mail
-            address joins any two of them on its own. Linking an account to a catalog user
-            puts its numbers on that person&apos;s row everywhere in the plugin, including
-            for windows that were collected before the link was made.
+            login, a WakaTime username, an Atlassian account id, a BambooHR employee record —
+            and only a shared e-mail address joins any two of them on its own. Linking an
+            account to a catalog user puts its numbers on that person&apos;s row everywhere in
+            the plugin, including for windows that were collected before the link was made.
           </Typography>
+          {capabilities.bamboohr === true ? (
+            <Box mt={1}>
+              <Typography variant="caption" color="textSecondary">
+                BambooHR brings no numbers of its own, only days off. Linking somebody&apos;s
+                account there is what takes their holidays and leave out of the days their
+                output is divided by; until then, every weekday counts as a working day for
+                them.
+              </Typography>
+            </Box>
+          ) : null}
           <Box mt={1}>
             <Typography variant="caption" color="textSecondary">
               An account whose address already matches a catalog user is linked automatically.
@@ -420,8 +478,25 @@ export const IdentitiesPage = ({
         />
       ) : null}
 
-      {identities.length === 0 ? null : (
+      {hiddenCount > 0 && listed.length === 0 ? (
+        <WarningPanel
+          severity="info"
+          title="Only BambooHR accounts are left to link"
+          message={companyListingNote(hiddenCount, capabilities)}
+          defaultExpanded
+        />
+      ) : null}
+
+      {listed.length === 0 ? null : (
         <>
+          {hiddenCount === 0 ? null : (
+            <Box mb={1}>
+              <Typography variant="body2" color="textSecondary">
+                {companyListingNote(hiddenCount, capabilities)}
+              </Typography>
+            </Box>
+          )}
+
           <Box
             display="flex"
             alignItems="center"
@@ -431,7 +506,7 @@ export const IdentitiesPage = ({
             gridGap={8}
           >
             <Typography variant="body2" color="textSecondary">
-              {formatCount(identities.length)} listed · {formatCount(unlinkedCount)} unlinked ·{" "}
+              {formatCount(listed.length)} listed · {formatCount(unlinkedCount)} unlinked ·{" "}
               {formatCount(excludedCount)} excluded
             </Typography>
             <PaginationControls table={table} />

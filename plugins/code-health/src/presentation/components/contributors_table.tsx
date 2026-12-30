@@ -29,6 +29,7 @@ import {
   computeProductivityScore,
   fleetReferenceOf,
   formatCount,
+  formatDecimal,
   formatFixed,
   formatScoreValue,
   productivityComponentsFor,
@@ -36,6 +37,12 @@ import {
   windowDaysOf,
 } from "@rios0rios0/backstage-plugin-code-health-common";
 import { Link as RouterLink } from "react-router-dom";
+import {
+  daysOffRule,
+  lacksBambooHrAccount,
+  timeOffNote,
+  workingDaysNote,
+} from "../../domain/entities/working_days";
 import { contributorDetailRouteRef } from "../../routes";
 // The page owns the parameter name it reads, and the table is the only thing
 // that writes one; importing it is what keeps the two spellings identical.
@@ -65,12 +72,12 @@ interface ContributorsTableProps {
   totalCount: number;
   isLoading: boolean;
   /**
-   * The window the rows describe, which every output figure is read as a rate
-   * over.
+   * The window the rows describe.
    *
-   * Passed in rather than derived from the rows: the rows carry no dates, and
-   * the score has to divide by the period that was *asked for* rather than by
-   * whatever happens to have activity in it.
+   * Every row brings the working days its own output is divided by. A backend
+   * that predates them sends none, and the score then takes five days in seven
+   * of this window for everybody — of the period that was *asked for*, since
+   * the rows carry no dates to derive one from.
    */
   window: TimeWindow;
   /**
@@ -365,8 +372,20 @@ const ChurnCell = ({ contributor }: { contributor: ContributorSummary }) => {
 const SONAR_HELP =
   "Sonar measures a repository, not a person. This is the total over the repositories this person committed to or merged into in the window — what the code they worked on looks like, not what they wrote — so two people on the same repository show the same figure, and reviewing or building there does not count.";
 
-const PRODUCTIVITY_HELP =
-  "One score out of 100 over the whole window. Output — commits, merged pull requests, churn and reviews, and the coding time and resolved tickets of whichever integrations are configured — is read as a rate: each total divided by the days the window spans, against the team's average rate over the same period, with twice that average scoring full marks. A quiet month for the whole team is then a quiet month rather than everybody's failure. The denominator is the window rather than the days somebody was active, so a rate is output per elapsed day: a mid-window start or a fortnight of leave lowers it. Documentation written is compared the same way but as a total over Confluence's own trailing window, which the range picker does not move. Reliability and quality — the pipeline success rate, the gate and coverage of the code touched, and how much resolved work stayed resolved — are absolute. Anything that could not be measured is left out rather than scored as zero, and somebody with no version-control account linked is not scored at all, so a dash means either nothing measurable was recorded or there is no code output to read the rest against. Hover a score for the workings.";
+/**
+ * Where the divisor of every rate on the row comes from.
+ *
+ * The other columns are raw totals, so the header has to say that this one is
+ * not a caption to them: somebody comparing two rows would otherwise divide
+ * one by the other and get a figure the score never used.
+ */
+const workingDaysHelp = (capabilities: IntegrationCapabilities): string =>
+  `The days this person was expected to work in the window, which is what the productivity score divides their output by. ${daysOffRule(
+    capabilities,
+  )} The other columns keep everything, work on days off included.`;
+
+const MISSING_BAMBOOHR_HELP =
+  "No BambooHR account is linked to this person, so their holidays and leave are not known and every weekday counts as a working day. Linking theirs on the Identities tab, to the same catalog user as their other accounts, fixes every window already collected.";
 
 const ROLE_HELP =
   "What this person is scored as, which decides how the productivity score is weighted: an engineer's leans on commits, merged pull requests and churn, a lead's on reviews given and documentation, because a lead is expected to review more than they write. Everybody is an engineer until an administrator says otherwise, and an administrator can change the weights of either role.";
@@ -376,20 +395,27 @@ const sentenceList = (items: readonly string[]): string =>
   `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 
 /**
- * The help above, with the components this install actually scores on.
+ * How the score was read, with the days and the components this install
+ * actually reads it from.
  *
  * The names are taken from the same definitions the score is folded from rather
  * than written out here, because the weights are shared over whatever is
  * configured: with all three integrations on, commits carry about 14% instead
  * of 20%, and a header that had those figures typed into it would be wrong on
- * most installs without ever looking wrong.
+ * most installs without ever looking wrong. Which days off are left out
+ * depends on the install in the same way.
  */
 const productivityHelp = (capabilities: IntegrationCapabilities): string => {
   const labels = productivityComponentsFor(capabilities).map(
     (definition) => definition.label,
   );
 
-  return `${PRODUCTIVITY_HELP} It is folded from ${sentenceList(labels)}, weighted for the person's role — an engineer's score leans on output, a lead's on reviews — and those weights are shared out over whatever is configured, so switching an integration on moves every one of them.`;
+  return [
+    "One score out of 100 over the whole window. Output — commits, merged pull requests, churn and reviews, and the coding time and resolved tickets of whichever integrations are configured — is read as a rate: each total divided by the person's own working days in the window, against the team's average rate over the same period, with twice that average scoring full marks. A quiet month for the whole team is then a quiet month rather than everybody's failure.",
+    daysOffRule(capabilities),
+    "Somebody who joined partway through is still divided by every working day of the window. Documentation written is read the same way, but over the working days of Confluence's own trailing window, which the range picker does not move. Reliability and quality — the pipeline success rate, the gate and coverage of the code touched, and how much resolved work stayed resolved — are absolute. Anything that could not be measured is left out rather than scored as zero, and somebody with no version-control account linked, or with no working day in the window, is not scored at all, so a dash means that nothing measurable was recorded, that there is no code output to read the rest against, or that nobody expected them to work. Hover a score for the workings.",
+    `It is folded from ${sentenceList(labels)}, weighted for the person's role — an engineer's score leans on output, a lead's on reviews — and those weights are shared out over whatever is configured, so switching on an integration that adds one moves every other.`,
+  ].join(" ");
 };
 
 /** Which of the theme's status colours each band borrows. */
@@ -400,7 +426,13 @@ const BAND_CLASSES: Readonly<Record<ScoreBand, "good" | "fair" | "poor" | "unkno
   unknown: "unknown",
 };
 
-const ProductivityCell = ({ score }: { score: ProductivityScore }) => {
+const ProductivityCell = ({
+  score,
+  workingTime,
+}: {
+  score: ProductivityScore;
+  workingTime: ContributorSummary["workingTime"];
+}) => {
   const classes = useStyles();
   const band = scoreBand(score.value);
 
@@ -408,10 +440,12 @@ const ProductivityCell = ({ score }: { score: ProductivityScore }) => {
     <Tooltip
       title={
         // The components, not just the number: a score is an accusation with no
-        // evidence until a reader can see which figure pulled it down.
-        score.components
-          .map((component) => `${component.label}: ${component.detail}`)
-          .join("\n")
+        // evidence until a reader can see which figure pulled it down. The days
+        // come first, because every rate under them was divided by those.
+        [
+          ...(workingTime === undefined ? [] : [workingDaysNote("Over", workingTime)]),
+          ...score.components.map((component) => `${component.label}: ${component.detail}`),
+        ].join("\n")
       }
     >
       <Typography
@@ -428,11 +462,66 @@ const ProductivityCell = ({ score }: { score: ProductivityScore }) => {
 };
 
 /**
+ * The days behind the row's rates, and what came off to get there.
+ *
+ * A person whose BambooHR account nobody has linked is marked here rather than
+ * beside their name: this is the figure that is wrong because of it, and every
+ * weekday of a month they spent away is in it.
+ */
+const WorkingDaysCell = ({
+  contributor,
+  capabilities,
+}: {
+  contributor: ContributorSummary;
+  capabilities: IntegrationCapabilities;
+}) => {
+  const classes = useStyles();
+  const { workingTime } = contributor;
+  if (workingTime === undefined) return <EmptyCell />;
+  const timeOff = timeOffNote(workingTime);
+
+  return (
+    <Box>
+      <Typography variant="body2">{formatDecimal(workingTime.workingDays)}</Typography>
+      {timeOff === null ? null : (
+        <Typography variant="caption" color="textSecondary" display="block">
+          {timeOff}
+        </Typography>
+      )}
+      {lacksBambooHrAccount(contributor, capabilities) ? (
+        <Tooltip title={MISSING_BAMBOOHR_HELP}>
+          <Typography variant="caption" className={classes.fair} tabIndex={0}>
+            no BambooHR account
+          </Typography>
+        </Tooltip>
+      ) : null}
+    </Box>
+  );
+};
+
+/**
+ * The working-days column, bound to what this install knows about days off.
+ *
+ * A row without the figure sorts last whichever way the column is turned, like
+ * a row without a score.
+ */
+const workingDaysColumn = (
+  capabilities: IntegrationCapabilities,
+): DataTableColumn<ContributorSummary> => ({
+  id: "workingDays",
+  accessorFn: (row) => row.workingTime?.workingDays,
+  sortUndefined: "last",
+  header: () => <HeaderWithHelp label="Working days" help={workingDaysHelp(capabilities)} />,
+  cell: ({ row }) => <WorkingDaysCell contributor={row.original} capabilities={capabilities} />,
+  enableColumnFilter: false,
+});
+
+/**
  * The productivity column, bound to the fleet the table is showing.
  *
  * It is a factory rather than a constant because the score is relative: every
- * figure is read against the top one anybody recorded in the same window, so
- * the column cannot be built until the rows are known. Each row's score is
+ * figure is read against the team's average rate in the same window, so the
+ * column cannot be built until the rows are known. Each row's score is
  * computed once and kept, because the accessor runs on every comparison a sort
  * makes and the cell needs the same object's components for its tooltip.
  *
@@ -471,7 +560,12 @@ const productivityColumn = (
     header: () => (
       <HeaderWithHelp label="Productivity" help={productivityHelp(capabilities)} />
     ),
-    cell: ({ row }) => <ProductivityCell score={scoreOf(row.original)} />,
+    cell: ({ row }) => (
+      <ProductivityCell
+        score={scoreOf(row.original)}
+        workingTime={row.original.workingTime}
+      />
+    ),
     enableColumnFilter: false,
   };
 };
@@ -658,9 +752,10 @@ const columns: DataTableColumn<ContributorSummary>[] = [
 ];
 
 // Productivity sits immediately after the name, because it is the one column
-// that answers the question the table is opened with, and the role beside it
-// because it says how that answer was weighted; everything to their right is a
-// figure the score was composed from.
+// that answers the question the table is opened with. The role and the working
+// days follow because they say how that answer was weighted and what it was
+// divided by; everything to their right is a figure the score was composed
+// from.
 const [nameColumn, ...metricColumns] = columns;
 
 const noAssignment = (): void => undefined;
@@ -693,7 +788,7 @@ export const ContributorsTable = ({
     [contributors, days],
   );
 
-  // Held on the three flags rather than on the object, because the productivity
+  // Held on the flags rather than on the object, because the productivity
   // column now needs the whole of it and caches a score per row inside itself.
   // A caller re-reading its capabilities into a fresh object every render would
   // otherwise rebuild the column, and throw that cache away, on every keystroke
@@ -704,19 +799,31 @@ export const ContributorsTable = ({
       claude: capabilities.claude,
       jira: capabilities.jira,
       confluence: capabilities.confluence,
+      bamboohr: capabilities.bamboohr,
     }),
-    [capabilities.wakatime, capabilities.jira, capabilities.confluence, capabilities.claude],
+    [
+      capabilities.wakatime,
+      capabilities.claude,
+      capabilities.jira,
+      capabilities.confluence,
+      capabilities.bamboohr,
+    ],
   );
 
   // The AI columns are gated on the data as well as on the integration, because
   // they are collected separately and opting out of them is a supported way to
   // run WakaTime — a screen of em dashes reads as a fault rather than a choice.
   const showAiColumns = gates.wakatime && hasAiMetrics(contributors);
+  // Gated on the rows alone. Weekends come off with no integration configured,
+  // so the only thing that can leave the column with nothing to print is a
+  // backend that predates it.
+  const showWorkingDays = contributors.some((row) => row.workingTime !== undefined);
   const allColumns = useMemo(
     () => [
       nameColumn,
       productivityColumn(reference, gates, weights),
       roleColumn({ canAssign: canAssignRoles, isBusy: isAssigningRole, onAssign: onAssignRole }),
+      ...(showWorkingDays ? [workingDaysColumn(gates)] : []),
       ...metricColumns,
       ...(gates.wakatime ? wakaTimeContributorColumns() : []),
       ...(gates.claude ? claudeContributorColumns() : []),
@@ -724,7 +831,16 @@ export const ContributorsTable = ({
       ...(gates.jira ? jiraContributorColumns() : []),
       ...(gates.confluence ? confluenceContributorColumns() : []),
     ],
-    [reference, gates, weights, canAssignRoles, isAssigningRole, onAssignRole, showAiColumns],
+    [
+      reference,
+      gates,
+      weights,
+      canAssignRoles,
+      isAssigningRole,
+      onAssignRole,
+      showAiColumns,
+      showWorkingDays,
+    ],
   );
 
   const table = useTable({

@@ -26,7 +26,7 @@ const useStyles = makeStyles((theme) => ({
   value: { fontSize: "2.75rem", lineHeight: 1, fontWeight: 500 },
   outOf: { color: theme.palette.text.secondary },
   band: { fontWeight: 500 },
-  evidence: { color: theme.palette.text.secondary, display: "block", marginBottom: theme.spacing(2) },
+  caption: { color: theme.palette.text.secondary, display: "block" },
   row: {
     display: "grid",
     gridTemplateColumns: "minmax(0, 12rem) 1fr auto",
@@ -72,6 +72,12 @@ export interface ScoreCardProps {
   readonly title: string;
   readonly subheader?: string;
   readonly score: Score | null;
+  /**
+   * What the number rests on beyond its components, printed under it: for a
+   * person, the days they were expected to work. Left out with the number,
+   * since the message in its place says what there is to say.
+   */
+  readonly note?: string;
   /** Shown in place of the number when nothing could be measured. */
   readonly emptyMessage: string;
 }
@@ -86,7 +92,7 @@ export interface ScoreCardProps {
  * nobody can act on. Components that could not be measured stay in the list,
  * greyed, so a score built on thin evidence looks like one.
  */
-export const ScoreCard = ({ title, subheader, score, emptyMessage }: ScoreCardProps) => {
+export const ScoreCard = ({ title, subheader, score, note, emptyMessage }: ScoreCardProps) => {
   const classes = useStyles();
   const palette = useChartPalette();
 
@@ -119,11 +125,18 @@ export const ScoreCard = ({ title, subheader, score, emptyMessage }: ScoreCardPr
               {SCORE_BAND_LABELS[band]}
             </Typography>
           </Box>
-          <Typography variant="caption" className={classes.evidence}>
-            {`Based on ${formatCount(measured.length)} of ${formatCount(
-              score.components.length,
-            )} components, carrying ${formatPercent(score.evidence * 100, 0)} of the weight.`}
-          </Typography>
+          <Box mb={2}>
+            <Typography variant="caption" className={classes.caption}>
+              {`Based on ${formatCount(measured.length)} of ${formatCount(
+                score.components.length,
+              )} components, carrying ${formatPercent(score.evidence * 100, 0)} of the weight.`}
+            </Typography>
+            {note === undefined ? null : (
+              <Typography variant="caption" className={classes.caption}>
+                {note}
+              </Typography>
+            )}
+          </Box>
         </>
       )}
 

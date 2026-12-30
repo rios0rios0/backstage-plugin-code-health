@@ -719,3 +719,168 @@ describe("IdentitiesPage", () => {
     );
   });
 });
+
+describe("IdentitiesPage with BambooHR", () => {
+  const withBambooHr = { ...NO_INTEGRATIONS, wakatime: true, bamboohr: true };
+
+  /** An account that is work for this screen: somebody committed with it. */
+  const committer = IdentityRowBuilder.create()
+    .from("vcs", "jane@example.com")
+    .named("Jane Example")
+    .build();
+
+  /** An employee BambooHR named, whom nobody has linked to anybody. */
+  const employee = (sourceKey: string, name: string) =>
+    IdentityRowBuilder.create().from("bamboohr", sourceKey).named(name);
+
+  const twoEmployees = [
+    employee("101", "Ada Example").build(),
+    employee("102", "Bea Example").build(),
+  ];
+
+  const pickSource = (source: string) =>
+    fireEvent.change(screen.getByLabelText("Filter by source"), { target: { value: source } });
+
+  it("should offer BambooHR as a source, and say what linking an account there does", async () => {
+    // given
+    const service = new StubIdentityService().withRows([committer]);
+
+    // when
+    const configured = renderPage(service, withBambooHr);
+
+    // then
+    await waitFor(() => expect(screen.getByText("Jane Example")).toBeInTheDocument());
+    const offered = () =>
+      [...screen.getByLabelText("Filter by source").querySelectorAll("option")].map(
+        (option) => option.textContent,
+      );
+    expect(offered()).toEqual(["All sources", "Version control", "WakaTime", "BambooHR"]);
+    expect(screen.getByText(/BambooHR brings no numbers of its own/u)).toBeInTheDocument();
+
+    // when
+    configured.unmount();
+    renderPage(service);
+
+    // then
+    await waitFor(() => expect(screen.getByText("Jane Example")).toBeInTheDocument());
+    expect(offered()).not.toContain("BambooHR");
+    expect(screen.queryByText(/BambooHR brings no numbers of its own/u)).not.toBeInTheDocument();
+  });
+
+  it("should open without everybody BambooHR names, and say how many are missing and how to see them", async () => {
+    // given
+    // Two employees here and hundreds in a company, most of whom need nothing:
+    // listed beside the one account that does, they would hide it.
+    const service = new StubIdentityService().withRows([committer, ...twoEmployees]);
+
+    // when
+    renderPage(service, withBambooHr);
+
+    // then
+    await waitFor(() => expect(listedRows()).toHaveLength(1));
+    expect(screen.getByText("Jane Example")).toBeInTheDocument();
+    expect(screen.getByText("1 listed · 1 unlinked · 0 excluded")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "2 BambooHR accounts nobody has linked are not listed: BambooHR names everybody in the company, measured here or not. Pick BambooHR in the source filter to see them.",
+      ),
+    ).toBeInTheDocument();
+
+    // when
+    pickSource("bamboohr");
+
+    // then
+    await waitFor(() => expect(screen.getByText("Ada Example")).toBeInTheDocument());
+    expect(screen.getByText("Bea Example")).toBeInTheDocument();
+    expect(screen.queryByText(/are not listed/u)).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText("2 listed · 2 unlinked · 0 excluded")).toBeInTheDocument(),
+    );
+  });
+
+  it("should list everybody once every account is asked for", async () => {
+    // given
+    const service = new StubIdentityService().withRows([committer, linked, ...twoEmployees]);
+    renderPage(service, withBambooHr);
+    await waitFor(() => expect(listedRows()).toHaveLength(1));
+
+    // when
+    showEveryAccount();
+
+    // then
+    await waitFor(() => expect(listedRows()).toHaveLength(4));
+    expect(screen.queryByText(/not listed/u)).not.toBeInTheDocument();
+  });
+
+  it("should keep an employee somebody excluded on the opening view", async () => {
+    // given
+    // Somebody decided something about them, and this is the only screen that
+    // says so or can undo it.
+    const excluded = employee("103", "Cleo Example").excludedAs("former-contributor").build();
+    const service = new StubIdentityService().withRows([excluded, ...twoEmployees]);
+
+    // when
+    renderPage(service, withBambooHr);
+
+    // then
+    await waitFor(() => expect(screen.getByText("Cleo Example")).toBeInTheDocument());
+    expect(listedRows()).toHaveLength(1);
+    expect(screen.getByText(/^2 BambooHR accounts nobody has linked/u)).toBeInTheDocument();
+  });
+
+  it("should not call the screen empty when only BambooHR accounts are left to link", async () => {
+    // given
+    const service = new StubIdentityService().withRows([employee("101", "Ada Example").build()]);
+
+    // when
+    renderPage(service, withBambooHr);
+
+    // then
+    await waitFor(() =>
+      expect(screen.getByText(/Only BambooHR accounts are left to link/u)).toBeInTheDocument(),
+    );
+    expect(
+      screen.getByText(
+        /^1 BambooHR account nobody has linked is not listed: .* Pick BambooHR in the source filter to see it\.$/u,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No accounts to show/u)).not.toBeInTheDocument();
+  });
+
+  it("should point at the other control once BambooHR is no longer configured", async () => {
+    // given
+    // The accounts it reported outlive the integration, and the source filter
+    // stops offering it with the rest of them.
+    const service = new StubIdentityService().withRows([committer, ...twoEmployees]);
+
+    // when
+    renderPage(service);
+
+    // then
+    await waitFor(() => expect(listedRows()).toHaveLength(1));
+    expect(
+      screen.getByText(/Turn off “Only accounts nobody has linked” to see them\.$/u),
+    ).toBeInTheDocument();
+  });
+
+  it("should link a BambooHR account like any other once it is listed", async () => {
+    // given
+    const service = new StubIdentityService()
+      .withRows(twoEmployees)
+      .withDirectory(directory);
+    renderPage(service, withBambooHr);
+    pickSource("bamboohr");
+    await waitFor(() => expect(screen.getByText("Ada Example")).toBeInTheDocument());
+    await waitFor(() => expect(pickerFor("101")).toBeEnabled());
+
+    // when
+    const row = screen.getByText("Ada Example").closest("tr") as HTMLElement;
+    fireEvent.change(pickerFor("101"), { target: { value: "user:default/ana" } });
+    fireEvent.click(within(row).getByText("Link"));
+
+    // then
+    // Linked, so it is no longer among the accounts nobody has linked.
+    await waitFor(() => expect(screen.queryByText("Ada Example")).not.toBeInTheDocument());
+    expect(screen.getByText("Bea Example")).toBeInTheDocument();
+  });
+});

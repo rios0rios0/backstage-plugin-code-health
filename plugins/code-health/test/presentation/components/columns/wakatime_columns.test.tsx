@@ -90,6 +90,41 @@ describe("wakaTimeContributorColumns", () => {
     expect(screen.getByText("42")).toBeInTheDocument();
   });
 
+  it("should average the time over the person's own working days where they are known", async () => {
+    // given
+    // Ten hours, eight of which count against five weekdays with one of them
+    // on leave: two hours a working day, the figure the Averages card prints.
+    // WakaTime's own average spreads the same hours over every day it covers,
+    // and puts the day of leave down as one they did not open an editor on.
+    const contributor = ContributorBuilder.create()
+      .withWakaTimeMetrics(WakaTimeBuilder.create().withTotalSeconds(36_000).build())
+      .withWorkingTime({ weekdays: 5, leaveDays: 1, counted: { codingSeconds: 28_800 } })
+      .build();
+
+    // when
+    await renderContributors([contributor]);
+
+    // then
+    expect(screen.getByText("10h")).toBeInTheDocument();
+    expect(screen.getByText("2h/working day")).toBeInTheDocument();
+    expect(screen.queryByText("1h/day")).not.toBeInTheDocument();
+  });
+
+  it("should print no average for somebody with no working day to average over", async () => {
+    // given
+    const contributor = ContributorBuilder.create()
+      .withWakaTimeMetrics(WakaTimeBuilder.create().withTotalSeconds(36_000).build())
+      .withWorkingTime({ weekdays: 5, leaveDays: 5 })
+      .build();
+
+    // when
+    await renderContributors([contributor]);
+
+    // then
+    expect(screen.getByText("10h")).toBeInTheDocument();
+    expect(screen.queryByText(/\/(working )?day$/u)).not.toBeInTheDocument();
+  });
+
   it("should report active days as a share of the days the window covers", async () => {
     // given
     // A high total spread over two days and the same total spread over ten are

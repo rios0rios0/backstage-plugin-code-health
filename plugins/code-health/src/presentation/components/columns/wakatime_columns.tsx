@@ -7,9 +7,11 @@ import type {
   ContributorSummary,
   RepositorySummary,
   WakaTimeBreakdownItem,
+  WakaTimeMetrics,
 } from "@rios0rios0/backstage-plugin-code-health-common";
 import {
   aiAuthorshipShare,
+  contributorRatesOf,
   formatCount,
   formatDuration,
   formatPercent,
@@ -80,6 +82,22 @@ const topSlice = (
 ): WakaTimeBreakdownItem | null => items[0] ?? null;
 
 /**
+ * What somebody's coding time comes to in a day of work.
+ *
+ * The figure the Averages card on their own page prints, taken from the same
+ * function. WakaTime's own average divides by every day it covers, so it falls
+ * with each weekend and each week of leave, and one person's hours would read
+ * lower here than there. It is still what an older backend leaves to show.
+ */
+const codingRateOf = (row: ContributorSummary, metrics: WakaTimeMetrics): string | null => {
+  if (row.workingTime === undefined) {
+    return `${formatDuration(metrics.dailyAverageSeconds)}/day`;
+  }
+  const rate = contributorRatesOf(row, metrics.measuredDays)?.daily.codingSeconds ?? null;
+  return rate === null ? null : `${formatDuration(Math.round(rate))}/working day`;
+};
+
+/**
  * Coding time, and the shape of it.
  *
  * A factory rather than a constant, so nothing is built for an integration the
@@ -92,7 +110,7 @@ export const wakaTimeContributorColumns = (): DataTableColumn<ContributorSummary
     header: () => (
       <HeaderWithHelp
         label="Coding time"
-        help="Time WakaTime recorded in an editor inside the window, with the average across the days it covers beneath. It measures where somebody's attention went, which no version control provider can see — four hours of debugging leave no commit behind."
+        help="Time WakaTime recorded in an editor inside the window, with the average for a working day beneath, read the way the productivity score reads it. It measures where somebody's attention went, which no version control provider can see — four hours of debugging leave no commit behind."
       />
     ),
     cell: ({ row }) => {
@@ -100,9 +118,7 @@ export const wakaTimeContributorColumns = (): DataTableColumn<ContributorSummary
       return (
         <StackedCell
           value={metrics === null ? null : formatDuration(metrics.totalSeconds)}
-          caption={
-            metrics === null ? null : `${formatDuration(metrics.dailyAverageSeconds)}/day`
-          }
+          caption={metrics === null ? null : codingRateOf(row.original, metrics)}
         />
       );
     },
@@ -114,7 +130,7 @@ export const wakaTimeContributorColumns = (): DataTableColumn<ContributorSummary
     header: () => (
       <HeaderWithHelp
         label="Active days"
-        help="Days inside the window with any recorded activity, out of the days the window covers. A high total spread over two days and the same total spread over ten are different weeks."
+        help="Days inside the window with any recorded activity, out of every day the window covers, weekends and days off included. A high total spread over two days and the same total spread over ten are different weeks."
       />
     ),
     cell: ({ row }) => {

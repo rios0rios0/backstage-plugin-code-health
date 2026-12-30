@@ -8,6 +8,7 @@ import {
   hasMeasurement,
   hoursOf,
   identityLabels,
+  isOffThroughout,
   pipelineSeries,
   pullRequestSeries,
   reviewSeries,
@@ -54,8 +55,9 @@ const jiraMetrics = (issuesResolved: number) => ({
 describe("contributor trend series", () => {
   it("should chart commits and merged pull requests as measured counts", () => {
     // given
-    // A bucket somebody spent on holiday is a measured zero: the walk fetched
-    // those days and found nothing in them.
+    // A bucket with nothing in it is a measured zero: the walk fetched those
+    // days and found nothing in them. These points say nothing about days off,
+    // so the backend that sent them predates working time.
     const points = [
       aTrendPoint(
         "2026-08-01",
@@ -349,5 +351,236 @@ describe("contributor trend series", () => {
 
     // then
     expect(labels).toEqual(["vcs: jane@acme.com", "wakatime: jane"]);
+  });
+});
+
+/** Somebody who did nothing at all, for the days a test then says something about. */
+const nothingDone = () =>
+  ContributorBuilder.create()
+    .withCommits(0)
+    .withPullRequests(0, 0)
+    .withReviewsGiven(0)
+    .withReviewsApproved(0)
+    .withLinesOfCode(0)
+    .withPipelineRuns({ runs: 0, succeeded: 0, failed: 0 });
+
+const WORKING_DAY = { weekdays: 1 };
+const WEEKEND_DAY = { weekdays: 0 };
+const HOLIDAY = { weekdays: 1, holidays: 1 };
+const LEAVE_DAY = { weekdays: 1, leaveDays: 1 };
+
+describe("contributor trend series on days off", () => {
+  const daysOf = (series: readonly { readonly day: string }[]): string[] =>
+    series.map((point) => point.day);
+
+  it("should close a daily line up over a weekend, a holiday and a day of leave", () => {
+    // given
+    const worked = (day: string, commits: number) =>
+      aTrendPoint(day, nothingDone().withCommits(commits).withWorkingTime(WORKING_DAY).build());
+    const points = [
+      worked("2026-09-03", 4),
+      aTrendPoint("2026-09-04", nothingDone().withWorkingTime(LEAVE_DAY).build()),
+      aTrendPoint("2026-09-05", nothingDone().withWorkingTime(WEEKEND_DAY).build()),
+      aTrendPoint("2026-09-06", nothingDone().withWorkingTime(WEEKEND_DAY).build()),
+      aTrendPoint("2026-09-07", nothingDone().withWorkingTime(HOLIDAY).build()),
+      worked("2026-09-08", 2),
+    ];
+
+    // when
+    const series = commitSeries(points);
+
+    // then
+    // Neither a zero nor a gap: the points are not there, so the line runs from
+    // the Thursday to the Tuesday.
+    expect(series).toEqual([
+      { day: "2026-09-03", values: { commits: 4, pullRequestsMerged: 0 } },
+      { day: "2026-09-08", values: { commits: 2, pullRequestsMerged: 0 } },
+    ]);
+  });
+
+  it("should keep a working day with nothing on it as a zero", () => {
+    // given
+    const points = [
+      aTrendPoint("2026-09-03", nothingDone().withWorkingTime(WORKING_DAY).build()),
+    ];
+
+    // when / then
+    expect(commitSeries(points)).toEqual([
+      { day: "2026-09-03", values: { commits: 0, pullRequestsMerged: 0 } },
+    ]);
+  });
+
+  it("should keep a day off only on the charts of what was done on it", () => {
+    // given
+    // One review on a Saturday. It is work, so the Reviews chart shows it; on
+    // the Commits chart the same Saturday has nothing to say.
+    const points = [
+      aTrendPoint("2026-09-04", nothingDone().withWorkingTime(WORKING_DAY).build()),
+      aTrendPoint(
+        "2026-09-05",
+        nothingDone().withReviewsGiven(1).withWorkingTime(WEEKEND_DAY).build(),
+      ),
+    ];
+
+    // when / then
+    expect(reviewSeries(points)[1]).toEqual({
+      day: "2026-09-05",
+      values: { reviewsGiven: 1, reviewsApproved: 0 },
+      note: "Day off",
+    });
+    expect(daysOf(commitSeries(points))).toEqual(["2026-09-04"]);
+    expect(daysOf(pullRequestSeries(points))).toEqual(["2026-09-04"]);
+    expect(daysOf(churnSeries(points, "lines"))).toEqual(["2026-09-04"]);
+    expect(daysOf(codingTimeSeries(points))).toEqual(["2026-09-04"]);
+    expect(daysOf(ticketsResolvedSeries(points))).toEqual(["2026-09-04"]);
+  });
+
+  it("should keep a rate or a reading of zero taken on a day off", () => {
+    // given
+    // Every run of a Saturday failed. The score counts those runs, so a chart
+    // without the Saturday would leave its reader looking for the reason.
+    const points = [
+      aTrendPoint(
+        "2026-09-05",
+        nothingDone()
+          .withPipelineRuns({ runs: 2, succeeded: 0, failed: 2 })
+          .withSonarMetrics(sonar({ bugs: 0, vulnerabilities: 0, coverage: 0 }))
+          .withWorkingTime(WEEKEND_DAY)
+          .build(),
+      ),
+      aTrendPoint("2026-09-06", nothingDone().withWorkingTime(WEEKEND_DAY).build()),
+    ];
+
+    // when / then
+    expect(pipelineSeries(points)).toEqual([
+      { day: "2026-09-05", values: { pipelineSuccessRate: 0 }, note: "Day off" },
+    ]);
+    expect(sonarDefectSeries(points)).toEqual([
+      { day: "2026-09-05", values: { bugs: 0, vulnerabilities: 0 }, note: "Day off" },
+    ]);
+    expect(sonarCoverageSeries(points)).toEqual([
+      { day: "2026-09-05", values: { coverage: 0 }, note: "Day off" },
+    ]);
+  });
+
+  it("should leave every bucket nobody was expected to work in off the score chart", () => {
+    // given
+    // The Saturday was worked and still has no score, so it leaves the chart
+    // like the Sunday does. The Monday had nothing to be scored on either, and
+    // that one was a working day: it stays, and breaks the line.
+    const points = [
+      aTrendPoint("2026-09-04", nothingDone().withCommits(3).withWorkingTime(WORKING_DAY).build()),
+      anUnscoredTrendPoint(
+        "2026-09-05",
+        nothingDone().withCommits(5).withWorkingTime(WEEKEND_DAY).build(),
+      ),
+      anUnscoredTrendPoint("2026-09-06", nothingDone().withWorkingTime(WEEKEND_DAY).build()),
+      anUnscoredTrendPoint("2026-09-07", nothingDone().withWorkingTime(WORKING_DAY).build()),
+    ];
+
+    // when
+    const series = scoreSeries(points);
+
+    // then
+    expect(daysOf(series)).toEqual(["2026-09-04", "2026-09-07"]);
+    expect(series[1].values[CONTRIBUTOR_SERIES.score]).toBeNull();
+  });
+
+  it("should keep every bucket from a backend that says nothing about working days", () => {
+    // given
+    // A Saturday, as it happens. Nothing on the row says so, and leaving it out
+    // would be a guess about somebody's calendar.
+    const points = [aTrendPoint("2026-09-05", nothingDone().build())];
+
+    // when / then
+    expect(commitSeries(points)).toEqual([
+      { day: "2026-09-05", values: { commits: 0, pullRequestsMerged: 0 } },
+    ]);
+    expect(daysOf(scoreSeries(points))).toEqual(["2026-09-05"]);
+  });
+
+  it("should leave a whole week off out of a weekly line, and say which weeks were partly off", () => {
+    // given
+    const points = [
+      aTrendPoint("2026-08-31", nothingDone().withCommits(9).withWorkingTime().build()),
+      aTrendPoint(
+        "2026-09-07",
+        nothingDone().withCommits(4).withWorkingTime({ holidays: 1, leaveDays: 2 }).build(),
+      ),
+      aTrendPoint("2026-09-14", nothingDone().withWorkingTime({ leaveDays: 5 }).build()),
+      aTrendPoint(
+        "2026-09-21",
+        nothingDone().withCommits(1).withWorkingTime({ leaveDays: 5 }).build(),
+      ),
+    ];
+
+    // when
+    const series = commitSeries(points);
+
+    // then
+    // The totals stay as they were recorded: four commits in two days are not
+    // drawn as the ten a full week of them would have been.
+    expect(series).toEqual([
+      { day: "2026-08-31", values: { commits: 9, pullRequestsMerged: 0 } },
+      {
+        day: "2026-09-07",
+        values: { commits: 4, pullRequestsMerged: 0 },
+        note: "2 of 5 working days",
+      },
+      {
+        day: "2026-09-21",
+        values: { commits: 1, pullRequestsMerged: 0 },
+        note: "0 of 5 working days",
+      },
+    ]);
+  });
+
+  it("should say nothing of a week the range itself cut short", () => {
+    // given
+    // The current week, read on its Wednesday morning. It is short because it
+    // is not over, and nobody was off in it.
+    const points = [
+      aTrendPoint("2026-09-07", nothingDone().withWorkingTime({ weekdays: 2.4 }).build()),
+    ];
+
+    // when / then
+    expect(commitSeries(points)[0]).not.toHaveProperty("note");
+  });
+
+  it("should name half a day of leave in the words of the day it was taken on", () => {
+    // given
+    const points = [
+      aTrendPoint(
+        "2026-09-03",
+        nothingDone()
+          .withCommits(1)
+          .withWorkingTime({ weekdays: 1, leaveDays: 0.5 })
+          .build(),
+      ),
+    ];
+
+    // when / then
+    expect(commitSeries(points)[0].note).toBe("0.5 of 1 working day");
+  });
+
+  it("should tell a range this person was away for from one they recorded nothing in", () => {
+    // given
+    // Somebody away for all of it has no row in the answer, so the buckets are
+    // the only thing left that can say so.
+    const away = [
+      aTrendPoint("2026-09-05", nothingDone().withWorkingTime(WEEKEND_DAY).build()),
+      aTrendPoint("2026-09-07", nothingDone().withWorkingTime({ leaveDays: 5 }).build()),
+    ];
+    const quiet = [
+      ...away,
+      aTrendPoint("2026-09-14", nothingDone().withWorkingTime().build()),
+    ];
+
+    // when / then
+    expect(isOffThroughout(away)).toBe(true);
+    expect(isOffThroughout(quiet)).toBe(false);
+    // Neither an empty answer nor an older backend's says anybody was away.
+    expect(isOffThroughout([])).toBe(false);
+    expect(isOffThroughout([aTrendPoint("2026-09-05", nothingDone().build())])).toBe(false);
   });
 });
