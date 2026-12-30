@@ -87,10 +87,11 @@ export interface Config {
       /**
        * BambooHR API key. Read only by the backend, never sent to a browser.
        *
-       * The key sees what its owner sees. Someone who cannot see everybody's
-       * time off is answered with an empty list rather than an error, so make
-       * the key from an account that can see the whole company's time off and
-       * its holidays.
+       * The key sees what its owner sees, and BambooHR leaves out the rest
+       * rather than answering with an error. Make it from an account that can
+       * see the whole company's time-off requests and its holidays. Leave the
+       * owner cannot see the request for is read off the who's-out calendar,
+       * which knows the days and not the hours.
        *
        * @visibility secret
        */
@@ -107,7 +108,7 @@ export interface Config {
 
       /**
        * Requests one snapshot pass may spend on BambooHR. Defaults to 100, of
-       * which a company of a few hundred people needs about ten.
+       * which most companies need five to seven.
        *
        * An allowance of its own rather than a share of
        * `ingestion.requestBudgetPerRun`.

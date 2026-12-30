@@ -8,6 +8,7 @@ import type {
   WakaTimeMetrics,
 } from "@rios0rios0/backstage-plugin-code-health-common";
 import { CaptureRepositorySnapshots } from "../../../src/domain/commands/capture_repository_snapshots";
+import { CollectTimeOff } from "../../../src/domain/commands/collect_time_off";
 import {
   DEFAULT_DISCOVERY_SCHEDULE,
   DEFAULT_INGESTION_SCHEDULE,
@@ -33,6 +34,7 @@ import { WakaTimeMetricsBuilder } from "../../builders/wakatime_metrics_builder"
 import { InMemoryCodeHealthStore } from "../../doubles/in_memory_code_health_store";
 import { RecordingIdentityObserver } from "../../doubles/recording_identity_observer";
 import { RecordingLogger } from "../../doubles/recording_logger";
+import { StubTimeOffEnricher } from "../../doubles/stub_time_off_enricher";
 import { StubVcsCollector } from "../../doubles/stub_vcs_collector";
 
 const NOW = new Date("2026-08-10T03:00:00.000Z");
@@ -183,7 +185,8 @@ const createCommand = async (options: {
   wakaTimeWindow?: { historyDays: number; aiDays: number };
   jira?: JiraEnricher | null;
   confluence?: ConfluenceEnricher | null;
-  requestBudgets?: Partial<typeof REQUEST_BUDGETS>;
+  timeOff?: StubTimeOffEnricher;
+  requestBudgets?: Partial<typeof REQUEST_BUDGETS> & { bambooHr?: number };
   overrides?: Partial<IngestionSettings>;
 }) => {
   const store = new InMemoryCodeHealthStore();
@@ -215,6 +218,17 @@ const createCommand = async (options: {
     wakaTimeWindow: options.wakaTimeWindow ?? { historyDays: 30, aiDays: 0 },
     jira: options.jira ?? null,
     confluence: options.confluence ?? null,
+    timeOff:
+      options.timeOff === undefined
+        ? undefined
+        : new CollectTimeOff({
+            store,
+            identities,
+            logger,
+            enricher: options.timeOff,
+            retentionDays: 30,
+            timeZone: "UTC",
+          }),
     requestBudgets: { ...REQUEST_BUDGETS, ...options.requestBudgets },
     identities,
     settings: settings(options.overrides),
@@ -751,6 +765,7 @@ describe("CaptureRepositorySnapshots", () => {
       claude: 0,
       repositories: 6,
       sonar: 3,
+      bamboohr: 0,
       wakatime: 0,
       jira: 8,
       confluence: 0,
@@ -876,6 +891,50 @@ describe("CaptureRepositorySnapshots", () => {
     // then
     expect(snapshotsBeforeSweep).toBe(3);
   });
+
+  it("should read time off once, between the day's snapshots and the other sweeps", async () => {
+    // given
+    const timeOff = new StubTimeOffEnricher();
+    const wakaTime = new StubWakaTimeEnricher();
+    const { command, collector } = await createCommand({ repositories: 3, timeOff, wakaTime });
+    const seen: { snapshots: number; sweeps: number }[] = [];
+    timeOff.whenAsked = () => {
+      seen.push({ snapshots: collector.snapshots.length, sweeps: wakaTime.callCount });
+    };
+
+    // when
+    const result = await command.run({ now: NOW });
+
+    // then
+    expect(seen).toEqual([{ snapshots: 3, sweeps: 0 }]);
+    expect(wakaTime.callCount).toBe(1);
+    expect(result.requestsBySource).toMatchObject({ bamboohr: 1 });
+  });
+
+  it.each([
+    ["the allowance it was given", { bambooHr: 3 }, 3],
+    ["a hundred requests when it was given none", {}, 100],
+  ])(
+    "should bound time off by %s and carry on once it is spent",
+    async (_case, requestBudgets, allowance) => {
+      // given
+      const timeOff = new StubTimeOffEnricher().withRequestCost(1_000);
+      const wakaTime = new StubWakaTimeEnricher();
+      const { command, logger } = await createCommand({ timeOff, wakaTime, requestBudgets });
+
+      // when
+      const result = await command.run({ now: NOW });
+
+      // then
+      expect(result.captured).toBe(1);
+      expect(wakaTime.callCount).toBe(1);
+      expect(result.requestsBySource).toMatchObject({ bamboohr: allowance });
+      expect(result.starvedSources).toEqual(["bamboohr"]);
+      const warnings = logger.at("warn").join("\n");
+      expect(warnings).toContain(`BambooHR spent its whole allowance of ${allowance} requests`);
+      expect(warnings).toContain("codeHealth.bambooHr.requestBudgetPerRun");
+    },
+  );
 
   it("should stop when the scheduled task is aborted", async () => {
     // given

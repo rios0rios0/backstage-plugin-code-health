@@ -6,6 +6,7 @@ import type {
   Platform,
   SonarMetrics,
 } from "@rios0rios0/backstage-plugin-code-health-common";
+import { DEFAULT_BAMBOOHR_REQUEST_BUDGET_PER_RUN } from "../entities/bamboohr_settings";
 import { addDays, daysInRange, toDay, type Day } from "../entities/day";
 import type { IdentityObserver } from "../services/identity_resolver";
 import type { IngestionSettings } from "../entities/ingestion_settings";
@@ -32,6 +33,7 @@ import type {
 } from "../services/snapshot_enricher";
 import type { SnapshotContext, VcsCollector } from "../services/vcs_collector";
 import type { CollectClaudeUsage } from "./collect_claude_usage";
+import type { CollectTimeOff } from "./collect_time_off";
 
 export interface SnapshotRunResult {
   readonly captured: number;
@@ -55,6 +57,8 @@ export interface SnapshotRunResult {
 
 export interface CaptureRepositorySnapshotsOptions {
   readonly claude?: CollectClaudeUsage;
+  /** Holidays and approved leave. Left out when no HR system is configured. */
+  readonly timeOff?: CollectTimeOff;
   readonly store: CodeHealthStore;
   readonly collectors: ReadonlyMap<Platform, VcsCollector>;
   readonly sonar: SonarEnricher | null;
@@ -86,6 +90,7 @@ export interface CaptureRepositorySnapshotsOptions {
    */
   readonly requestBudgets: {
     readonly claude?: number;
+    readonly bambooHr?: number;
     readonly wakaTime: number;
     readonly jira: number;
     readonly confluence: number;
@@ -163,6 +168,12 @@ export class CaptureRepositorySnapshots {
       // cannot reach more repositories than it has requests, so the same
       // number bounds both without a setting of its own.
       ...(sonar === null ? {} : { sonar: settings.requestBudgetPerRun }),
+      ...(this.options.timeOff === undefined
+        ? {}
+        : {
+            bamboohr:
+              this.options.requestBudgets.bambooHr ?? DEFAULT_BAMBOOHR_REQUEST_BUDGET_PER_RUN,
+          }),
       ...(wakaTime === null ? {} : { wakatime: this.options.requestBudgets.wakaTime }),
       ...(jira === null ? {} : { jira: this.options.requestBudgets.jira }),
       ...(confluence === null ? {} : { confluence: this.options.requestBudgets.confluence }),
@@ -281,6 +292,9 @@ export class CaptureRepositorySnapshots {
     }
     const unvisited = tracked.length - visited;
 
+    // First of the sweeps because it is the shortest, and because the days it
+    // stores decide how everybody's output is read, whoever measured it.
+    await this.options.timeOff?.run(input.now, contextFor("bamboohr"));
     const wakaTimeMembers = await this.harvestWakaTime(day, contextFor("wakatime"), input.now);
     // The Jira scan was paid for by the per-repository sweep above and is
     // cached for the run, so this slices it rather than asking again.

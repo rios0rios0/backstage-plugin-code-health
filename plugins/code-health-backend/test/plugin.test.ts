@@ -617,6 +617,9 @@ describe("codeHealthPlugin", () => {
 
       // then
       expect(response.status).toBe(400);
+      expect(response.body.error.message).toBe(
+        "`source` must be one of claude, vcs, wakatime, jira, confluence, bamboohr",
+      );
     });
 
     it("should reject a `linked` filter that is not a boolean", async () => {

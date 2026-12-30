@@ -76,6 +76,7 @@ describe("SnapshotAllowances", () => {
     // Sonar has no setting of its own: the repository allowance bounds both,
     // because Sonar is asked once per repository the loop reaches.
     expect(SNAPSHOT_ALLOWANCE_SETTINGS.sonar).toBe(SNAPSHOT_ALLOWANCE_SETTINGS.repositories);
+    expect(SNAPSHOT_ALLOWANCE_SETTINGS.bamboohr).toBe("codeHealth.bambooHr.requestBudgetPerRun");
     expect(SNAPSHOT_ALLOWANCE_SETTINGS.confluence).toBe(
       "codeHealth.atlassian.confluence.requestBudgetPerRun",
     );
