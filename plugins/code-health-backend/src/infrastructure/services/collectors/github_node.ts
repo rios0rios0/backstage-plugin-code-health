@@ -144,6 +144,8 @@ export interface GithubWorkflowRunNode {
   readonly updated_at?: string;
   readonly html_url?: string;
   readonly actor?: { readonly login?: string; readonly avatar_url?: string };
+  /** Who started it. Running it again changes this one and leaves `actor` alone. */
+  readonly triggering_actor?: { readonly login?: string };
 }
 
 export interface GithubWorkflowRunsResponse {

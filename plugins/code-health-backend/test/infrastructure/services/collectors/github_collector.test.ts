@@ -896,7 +896,43 @@ describe("GithubCollector", () => {
         actorName: "Author",
         actorAvatarUrl: "https://avatar/author",
       });
-      expect(build?.payload).toMatchObject({ commitSha: "merge-sha" });
+      expect(build?.payload).toMatchObject({ commitSha: "merge-sha", requestedBy: "merger" });
+    });
+
+    it.each([
+      {
+        who: "whoever ran it again",
+        run: { actor: { login: "Author" }, triggering_actor: { login: "Colleague" } },
+        expected: { actorKey: "author", requestedBy: "colleague" },
+      },
+      {
+        who: "whoever it ran for, where GitHub names nobody else",
+        run: { actor: { login: "Author" } },
+        expected: { actorKey: "author", requestedBy: "author" },
+      },
+      {
+        who: "nobody, where GitHub names nobody at all",
+        run: {},
+        expected: { actorKey: null, requestedBy: null },
+      },
+    ])("should keep who asked for a run: $who", async ({ run, expected }) => {
+      // given
+      server.on("/actions/runs", () => ({
+        body: {
+          workflow_runs: [
+            { id: 903, head_branch: "feat/x", updated_at: "2026-08-09T11:00:00Z", ...run },
+          ],
+        },
+      }));
+      withEmptyDefaults();
+
+      // when
+      const result = await collect();
+
+      // then
+      const build = result.events.find((event) => event.kind === "build");
+      expect(build?.actorKey).toBe(expected.actorKey);
+      expect(build?.payload?.requestedBy).toBe(expected.requestedBy);
     });
 
     it("should credit a run to the author of the commit it built", async () => {

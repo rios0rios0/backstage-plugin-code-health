@@ -685,8 +685,9 @@ The wire contract, and the pure functions both sides have to agree on.
   day is only called missed when no source saw them. A *day off* counts as worked only on their own
   acts. A build of the default branch proves neither: a nightly schedule goes on building
   somebody's last commit through their whole holiday. Nor does a run a colleague started, by tagging
-  a release or running it again: it is credited to the author of the commit it built, and
-  `attributeMergedWork` keeps who asked for it as `requestedBy`.
+  a release or running it again: it is credited to the author of the commit it built, and the
+  collectors keep who asked for it as `requestedBy`. On GitHub that is `triggering_actor`, because
+  `actor` stays the same when somebody else runs it again.
 - **What lands on a day off was not necessarily done on it.** Both providers date things by the
   merge: a squash or a rebase stamps its commits with the moment of the merge, and Azure DevOps
   reports no time for a vote, so a review carries the moment its pull request closed. Read at face

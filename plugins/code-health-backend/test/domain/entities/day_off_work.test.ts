@@ -270,6 +270,7 @@ describe("weighDaysOff", () => {
       // GitHub names a tag the way it names a branch.
       ["a tag somebody else put on their commit", { branch: "1.2.3", requestedBy: "omar" }],
       ["their branch that somebody else started", { branch: "feat/x", requestedBy: "omar" }],
+      ["their branch that nobody is named for", { branch: "feat/x", requestedBy: null }],
       ["a branch the provider did not name", {}],
     ])("should not take a run of %s, which nobody has to be there for", (_what, payload) => {
       // given

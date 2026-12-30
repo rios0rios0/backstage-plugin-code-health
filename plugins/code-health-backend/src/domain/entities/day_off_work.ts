@@ -235,11 +235,12 @@ export const weighDaysOff = (input: DayOffWorkInput): DayOffWork => {
 
   // A run is credited to whoever wrote the commit it built, and a colleague can
   // start one on it days later: by tagging a release, or by running it again.
+  // Only a run stored before that was kept is taken for the author's own.
   const isAskedForBy = (person: string, event: CodeHealthEvent): boolean => {
     const requestedBy = event.payload?.requestedBy;
+    if (requestedBy === undefined) return true;
     return (
-      typeof requestedBy !== "string" ||
-      personOf({ ...event, actorKey: requestedBy }) === person
+      typeof requestedBy === "string" && personOf({ ...event, actorKey: requestedBy }) === person
     );
   };
 

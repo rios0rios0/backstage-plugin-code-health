@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'changed the pipeline runs collected from now on to keep who started them beside the person whose change they built. Whether a weekend counts on top of a full week depends on the days somebody was at work, and a run that a colleague started again, or that no one is named for, shows nothing about that'
+time: '2026-12-30T02:18:02.092193214Z'
