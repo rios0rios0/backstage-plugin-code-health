@@ -12,7 +12,7 @@ import {
   type ContributorAggregationInput,
   type WorkingTimeOf,
 } from "./contributor_aggregation";
-import { addDays, lastDayOf, startOfDay, toDay, type Day } from "./day";
+import { addDays, daysInRange, lastDayOf, startOfDay, toDay, type Day } from "./day";
 import { isClosing, openedAtOf, weighDaysOff } from "./day_off_work";
 import { LocalDays } from "./local_days";
 import { loadPersonDirectory, type PersonDirectory } from "./person_directory";
@@ -86,8 +86,8 @@ const earliest = (left: Date, right: Date): Date => (left < right ? left : right
 /**
  * When each day starts, worked out once per day.
  *
- * Everybody on the dashboard is asked about the same few days, once for every
- * point of a chart, and the time zone makes each answer slow to come by.
+ * Everybody on the dashboard has a row for each of the same few days, and the
+ * time zone makes the answer slow to come by.
  */
 const startsOfDays = (timeZone: string): ((day: Day) => Date) => {
   const known = new Map<Day, Date>();
@@ -100,19 +100,17 @@ const startsOfDays = (timeZone: string): ((day: Day) => Date) => {
 
 const HALF_A_DAY_MS = 12 * 60 * 60 * 1000;
 
-/**
- * The midnight a source stored by the day was read up to, going by its rows.
- *
- * The day of the last pass is in it once more than half of that day had passed.
- * A row written at three in the morning says nothing about the day's work, and
- * one written at ten in the evening says all of it.
- */
-const readUpTo = (rows: readonly ContributorMetricRow<unknown>[], timeZone: string): Date => {
-  const lastRead = rows.reduce(
-    (known, { capturedAt }) => latest(known, capturedAt),
-    new Date(0),
-  );
-  return startOfDay(toDay(new Date(lastRead.getTime() + HALF_A_DAY_MS), timeZone), timeZone);
+/** The days WakaTime has a row of each person for, however many accounts they have. */
+const codingDaysByPerson = (
+  rows: readonly ContributorMetricRow<unknown>[],
+  people: PersonDirectory,
+): ReadonlyMap<string, ReadonlySet<Day>> => {
+  const known = new Map<string, Set<Day>>();
+  for (const { contributorKey, day } of rows) {
+    const person = people.keyOf({ source: "wakatime", sourceKey: contributorKey });
+    known.set(person, (known.get(person) ?? new Set<Day>()).add(day));
+  }
+  return known;
 };
 
 /** The window somebody's Confluence figures describe, over all their accounts. */
@@ -231,26 +229,62 @@ export const loadContributorActivity = async (
     ),
   });
 
+  // A pass holds a day once more than half of it had passed. A row written at
+  // three in the morning says nothing about the day's work, and one written at
+  // ten in the evening says all of it.
   const startOf = startsOfDays(timeZone);
-  const codingReadUpTo = readUpTo(wakaTime, timeZone);
-  const ticketsReadUpTo = readUpTo(jira, timeZone);
+  const holds = (readAt: Date, day: Day): boolean =>
+    readAt.getTime() - startOf(day).getTime() > HALF_A_DAY_MS;
+  // WakaTime is asked about one person at a time and leaves a row for every day
+  // it answers for, coded on or not. Jira is asked about everybody at once and
+  // leaves one only where there was something to say, so its last pass speaks
+  // for every day before it.
+  const codingDays = codingDaysByPerson(
+    wakaTime.filter(({ capturedAt, day }) => holds(capturedAt, day)),
+    people,
+  );
+  const isCodingRead = (person: string, day: Day): boolean =>
+    codingDays.get(person)?.has(day) ?? false;
+  const ticketsReadAt = jira.reduce(
+    (known, { capturedAt }) => latest(known, capturedAt),
+    new Date(0),
+  );
+  const areTicketsRead = (_person: string, day: Day): boolean => holds(ticketsReadAt, day);
+
+  // A working day that is not held yet leaves the count with what was done on
+  // it so far, which would otherwise stand against no day at all. A day off has
+  // none to stand against however late it was read, and what becomes of its work
+  // is settled above.
+  const standIns = new Set<unknown>([...leftOut.wakaTime, ...leftOut.jira]);
+  const uncountedAmong = <T>(
+    source: "wakatime" | "jira",
+    rows: readonly ContributorMetricRow<T>[],
+    isRead: (person: string, day: Day) => boolean,
+  ): ContributorMetricRow<T>[] =>
+    rows.filter((row) => {
+      if (standIns.has(row)) return true;
+      const person = people.keyOf({ source, sourceKey: row.contributorKey });
+      return !isRead(person, row.day) && !calendar.isDayOff(person, row.day);
+    });
+  const uncountedCoding = uncountedAmong("wakatime", wakaTime, isCodingRead);
+  const uncountedTickets = uncountedAmong("jira", jira, areTicketsRead);
 
   const between: ContributorActivity["between"] = (start, closes) => {
     const opens = start > first ? start : first;
-    const midnight = startOf(addDays(closes, 1));
     const span: TimeSpan = {
       from: latest(request.from, startOf(opens)),
-      to: earliest(request.to, midnight),
+      to: earliest(request.to, startOf(addDays(closes, 1))),
     };
     const happened = isWithin(span);
     const isDated = isDatedWithin(opens, closes);
     const uncounted = accumulateContributors({
       events: leftOut.events.filter(happened),
-      wakaTime: leftOut.wakaTime.filter(isDated),
-      jira: leftOut.jira.filter(isDated),
+      wakaTime: uncountedCoding.filter(isDated),
+      jira: uncountedTickets.filter(isDated),
       confluence: new Map(),
       people,
     });
+    const days = daysInRange(opens, closes);
 
     return {
       events: events.filter(happened),
@@ -258,25 +292,21 @@ export const loadContributorActivity = async (
       jira: jira.filter(isDated),
       workingTimeOf: (person, totals) => {
         const daysOff = (workedDaysOff.get(person) ?? []).filter(isDated);
-        const workingDaysIn = (measured: TimeSpan | null): number | null =>
-          measured === null ? null : calendar.expectedDaysIn(person, measured).workingDays;
-        // Of what is stored by the day a window holds whole days, and none that
-        // the source was not read for.
-        const wholeDays = (since: Day | undefined, readTo: Date): TimeSpan | null =>
-          since === undefined ? null : { from: startOf(since), to: earliest(readTo, midnight) };
-        // WakaTime leaves a row for every day it answers for, with nothing on
-        // it if nothing was coded, so the first one is where its answer begins.
-        // Jira leaves one only where there was something to say.
-        const [codingSince] = (totals?.wakaTime ?? []).map(({ window }) => window.from).sort();
-        const ticketsSince = totals?.jira.length ? opens : undefined;
+        const documented = confluenceSpanOf(totals?.confluence ?? []);
+        const workingDaysRead = (isRead: (person: string, day: Day) => boolean): number =>
+          calendar.workingDaysAmong(
+            person,
+            days.filter((day) => isRead(person, day)),
+          );
 
         return {
           ...calendar.expectedDaysIn(person, span),
           extraDaysCounted: daysOff.filter(({ counted }) => counted).length,
           extraDaysLeftOut: daysOff.filter(({ counted }) => !counted).length,
-          codingDays: workingDaysIn(wholeDays(codingSince, codingReadUpTo)),
-          ticketDays: workingDaysIn(wholeDays(ticketsSince, ticketsReadUpTo)),
-          documentationDays: workingDaysIn(confluenceSpanOf(totals?.confluence ?? [])),
+          codingDays: totals?.wakaTime.length ? workingDaysRead(isCodingRead) : null,
+          ticketDays: totals?.jira.length ? workingDaysRead(areTicketsRead) : null,
+          documentationDays:
+            documented && calendar.expectedDaysIn(person, documented).workingDays,
           counted: countedOutput(totals, uncounted.get(person)),
         };
       },

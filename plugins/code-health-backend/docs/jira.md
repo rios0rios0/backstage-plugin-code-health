@@ -256,7 +256,8 @@ is stored for its window to the days it belongs to now. Days from before the win
 were cut.
 
 A person's tickets per working day are read over whole days too. The day of the last run counts
-once more than half of it had passed by then.
+once more than half of it had passed by then, and until then neither it nor the tickets resolved
+on it are in that average.
 
 ## Troubleshooting
 

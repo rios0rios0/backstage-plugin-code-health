@@ -635,11 +635,13 @@ The wire contract, and the pure functions both sides have to agree on.
   window's: `codingDays`, `ticketDays` and `documentationDays` stand beside `workingDays`. Coding
   time and tickets are stored a day at a time, so the last twenty-four hours, one working day by the
   clock, hold two days of them, and the last hour holds a whole one. The day of the last pass counts
-  once more than half of it had passed. A share of it was weighed instead and is wrong: a pass at
-  midnight would put a weekend's coding over the first seconds of a Monday. WakaTime leaves a row
-  for every day it answers for, coded on or not, so the first row is where its days begin, and a
-  range reaching back to before it was connected is not averaged over the months without it. Jira
-  leaves a row only where something happened, so its days begin with the window.
+  once more than half of it had passed, and until then a working day leaves the count together with
+  what was done on it so far; a day off is never in it, so its work does not wait. A share of the day
+  was weighed instead and is wrong: a pass at midnight would put a weekend's coding over the first
+  seconds of a Monday. WakaTime leaves a row for every day it answers for, coded on or not, so a
+  person's days are the ones with a row in any of their accounts. That holds nobody to the months
+  before it was connected, nor to the weeks since they left its dashboard. Jira leaves a row only
+  where something happened, so its days run from the start of the window to its last pass.
 
   The mean is **pooled**: `workingRate` divides everybody's output by everybody's working days
   instead of averaging each person's own rate. The two were one number while everybody was divided

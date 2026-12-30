@@ -449,7 +449,7 @@ const NO_WORKING_DAY = "no working day in this window";
 /**
  * The same for a figure its integration stores by the day, which can also be
  * without one because the last snapshot pass ran before the first working day
- * of the window had begun.
+ * of the window was half over.
  */
 const noDayReadBy = (
   integration: string,
@@ -458,7 +458,13 @@ const noDayReadBy = (
 ): string =>
   workingDaysOf(summary, reference.days) <= 0
     ? NO_WORKING_DAY
-    : `${integration} has not been read on a working day of this window yet`;
+    : `${integration} has not been read for a full working day of this window yet`;
+
+/** What a rate can leave out of the total beside it. */
+const ON_DAYS_OFF = "work done on days off";
+
+/** The same for a figure stored by the day, which has one more to leave out. */
+const ON_DAYS_OFF_OR_NOT_READ = `${ON_DAYS_OFF} or on a day not fully read yet`;
 
 /**
  * Said after a rate that covers less than the total beside it.
@@ -466,8 +472,8 @@ const noDayReadBy = (
  * A component's value is the raw total its column prints, so a reader dividing
  * one by the other has to be told why they do not agree.
  */
-const leftOutNote = (total: number, counted: number): string =>
-  total === counted ? "" : ", leaving out work done on days off";
+const leftOutNote = (total: number, counted: number, leftOut: string): string =>
+  total === counted ? "" : `, leaving out ${leftOut}`;
 
 /** What a relative component reads off one row. */
 interface PersonFigure {
@@ -476,6 +482,8 @@ interface PersonFigure {
   /** The part of it held against the working days. */
   readonly counted: number;
   readonly workingDays: number;
+  /** What can be missing from that part, days off alone where nothing is said. */
+  readonly leftOut?: string;
 }
 
 /**
@@ -492,7 +500,7 @@ interface PersonFigure {
  */
 const relative = (
   definition: ScoreComponentDefinition,
-  { total, counted, workingDays }: PersonFigure,
+  { total, counted, workingDays, leftOut = ON_DAYS_OFF }: PersonFigure,
   fleetRate: number,
   noun: string,
   caveat?: string,
@@ -515,6 +523,7 @@ const relative = (
     `${said.value} against the team's average of ${said.reference}${caveat ?? ""}${leftOutNote(
       total,
       counted,
+      leftOut,
     )}`,
   );
 };
@@ -710,7 +719,7 @@ const codingTimeOf = (
     shareOf(rate, reference.codingSeconds * FLEET_RATE_CEILING),
     `${formatDuration(rate)} a working day against the team's average of ${formatDuration(
       reference.codingSeconds,
-    )} a working day${leftOutNote(wakaTime.totalSeconds, counted)}`,
+    )} a working day${leftOutNote(wakaTime.totalSeconds, counted, ON_DAYS_OFF_OR_NOT_READ)}`,
   );
 };
 
@@ -733,6 +742,7 @@ const ticketsResolvedOf = (
       total: jira.issuesResolved,
       counted: countedOutputOf(summary).issuesResolved ?? 0,
       workingDays,
+      leftOut: ON_DAYS_OFF_OR_NOT_READ,
     },
     reference.issuesResolved,
     "resolved ticket",
