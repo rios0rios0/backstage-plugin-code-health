@@ -13,6 +13,22 @@ nothing.
 
 ## [Unreleased]
 
+## [8.1.0] - 2026-12-31
+
+### Added
+
+- added `codeHealth.identities.equivalentEmailDomains`, the e-mail domains an organisation uses side by side while it moves from one to the other: an account on one of them now links by itself to the catalog user with the same name on another, so `jane@acme.com` in BambooHR finds `jane@acme.io` in the catalog and that person's holidays and leave come off their working days. An exact match still wins, a name that belongs to different users on the other domains is left for somebody to link by hand, and with nothing configured an address matches only itself, as before
+
+### Fixed
+
+- fixed a renamed catalog user leaving their accounts behind: a link made by e-mail kept naming the user that was gone, so one person held two rows and one of those had no BambooHR account. The discovery pass, half-hourly by default, now moves such a link to the user its address matches, and the role the person was given with it, and keeps the link when there is no such user. A link made by hand stays as it was made
+- fixed nobody being linked by e-mail in a company of a few hundred people: every unlinked address went into one lookup, which the catalog refused with HTTP 431 from somewhere between 250 and 300 of them, and BambooHR names the whole company. They are looked up 100 at a time now
+
+### Security
+
+- raised `js-yaml` to `3.15.3` and `4.3.3` and `ws` to `7.5.16` and `8.23.4`, closing the five high-severity advisories published on 2026-12-30 and 2026-12-31 (GHSA-2xrw-5p2q-h55j, GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525), which failed the `sca:yarn-audit` job on every branch. All of them arrive through development dependencies, so none is part of what the published packages install
+- raised `node-forge` from `1.4.5` to `1.5.0` through `resolutions`, closing six high-severity advisories for real (GHSA-54mv-5qqw-jjmg, GHSA-6jp5-wpxx-g65c, GHSA-7v6x-962f-pq9p, GHSA-9qhm-wq3j-j774, GHSA-q5xr-2c22-5qfr and GHSA-wh4r-fjr5-fj52), two of which were suppressed until now; an exact `npmPreapprovedPackages` entry lets that release in before it clears the seven-day `npmMinimalAgeGate` on 2027-01-03, after its files on npm were compared with its tag. Suppressed GHSA-fqqw-8w82-9whr in `html-minifier-terser`, which no release fixes; both packages arrive through development dependencies alone, so neither is part of what the published packages install
+
 ## [8.0.0] - 2026-12-29
 
 ### Added

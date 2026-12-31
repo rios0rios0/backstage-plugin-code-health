@@ -5775,7 +5775,7 @@ __metadata:
     "@backstage/plugin-catalog-node": "npm:^3.0.0 || ^4.0.0"
     "@backstage/plugin-permission-common": "npm:^0.9.13"
     "@backstage/types": "npm:^1.2.3"
-    "@rios0rios0/backstage-plugin-code-health-common": "npm:^8.0.0"
+    "@rios0rios0/backstage-plugin-code-health-common": "npm:^8.1.0"
     "@types/express": "npm:^4.17.25"
     "@types/luxon": "npm:^3.7.6"
     "@types/supertest": "npm:^7.2.1"
@@ -5789,7 +5789,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rios0rios0/backstage-plugin-code-health-common@npm:^8.0.0, @rios0rios0/backstage-plugin-code-health-common@workspace:plugins/code-health-common":
+"@rios0rios0/backstage-plugin-code-health-common@npm:^8.1.0, @rios0rios0/backstage-plugin-code-health-common@workspace:plugins/code-health-common":
   version: 0.0.0-use.local
   resolution: "@rios0rios0/backstage-plugin-code-health-common@workspace:plugins/code-health-common"
   dependencies:
@@ -5811,7 +5811,7 @@ __metadata:
     "@material-ui/core": "npm:^4.12.4"
     "@material-ui/icons": "npm:^4.11.3"
     "@material-ui/lab": "npm:4.0.0-alpha.61"
-    "@rios0rios0/backstage-plugin-code-health-common": "npm:^8.0.0"
+    "@rios0rios0/backstage-plugin-code-health-common": "npm:^8.1.0"
     "@tanstack/react-table": "npm:^9.3.1"
     "@testing-library/dom": "npm:^10.4.2"
     "@testing-library/jest-dom": "npm:^8.0.0"

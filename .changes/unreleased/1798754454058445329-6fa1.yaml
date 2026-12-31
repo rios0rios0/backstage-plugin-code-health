@@ -1,3 +1,0 @@
-kind: 'Fixed'
-body: 'fixed nobody being linked by e-mail in a company of a few hundred people: every unlinked address went into one lookup, which the catalog refused with HTTP 431 from somewhere between 250 and 300 of them, and BambooHR names the whole company. They are looked up 100 at a time now'
-time: '2026-12-31T22:00:54.058347424Z'

@@ -1,3 +1,0 @@
-kind: 'Added'
-body: 'added `codeHealth.identities.equivalentEmailDomains`, the e-mail domains an organisation uses side by side while it moves from one to the other: an account on one of them now links by itself to the catalog user with the same name on another, so `jane@acme.com` in BambooHR finds `jane@acme.io` in the catalog and that person''s holidays and leave come off their working days. An exact match still wins, a name that belongs to different users on the other domains is left for somebody to link by hand, and with nothing configured an address matches only itself, as before'
-time: '2026-12-31T22:00:54.051324716Z'

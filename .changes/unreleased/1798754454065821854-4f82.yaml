@@ -1,3 +1,0 @@
-kind: 'Fixed'
-body: 'fixed a renamed catalog user leaving their accounts behind: a link made by e-mail kept naming the user that was gone, so one person held two rows and one of those had no BambooHR account. The discovery pass, half-hourly by default, now moves such a link to the user its address matches, and the role the person was given with it, and keeps the link when there is no such user. A link made by hand stays as it was made'
-time: '2026-12-31T22:00:54.065716345Z'
