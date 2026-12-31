@@ -30,6 +30,15 @@ export interface IngestionSettings {
   readonly snapshotSchedule: SchedulerServiceTaskScheduleDefinition;
 }
 
+export interface IdentitySettings {
+  /**
+   * E-mail domains on which the same name before the `@` is the same person.
+   *
+   * Empty by default, so that an address matches itself and nothing else.
+   */
+  readonly equivalentEmailDomains: readonly string[];
+}
+
 export interface SonarSettings {
   readonly enabled: boolean;
 }
@@ -131,6 +140,7 @@ export interface CodeHealthSettings {
    * identity actually carries.
    */
   readonly administrators: readonly string[];
+  readonly identities: IdentitySettings;
   readonly ingestion: IngestionSettings;
   readonly sonar: SonarSettings;
   readonly wakaTime: WakaTimeSettings;

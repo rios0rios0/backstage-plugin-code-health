@@ -226,6 +226,27 @@ days. A name the runtime does not know is warned about at start-up and read as `
 The setting applies whether or not BambooHR is configured, because weekends come off everybody's
 working days either way.
 
+### E-mail domains
+
+```yaml
+codeHealth:
+  identities:
+    # Domains the organisation uses side by side. Empty by default.
+    equivalentEmailDomains:
+      - 'acme.com'
+      - 'acme.io'
+```
+
+An account finds its person through the e-mail address on the catalog `User`. While an organisation
+changes its domain that stops working, because its systems do not all move on one day: BambooHR still
+has `jane@acme.com` when the catalog already has `jane@acme.io`, or the other way round. With both
+domains listed, either address finds the person on the other.
+
+An exact match always wins. A name that belongs to different users on the other domains is linked to
+none of them and waits on the Identities tab. List only domains the organisation controls, on which
+one name is never two people, and keep them listed until every system has moved. Links already made
+stay when the setting goes.
+
 ### BambooHR
 
 ```yaml
@@ -376,11 +397,16 @@ on its own. The **Identities** tab lists every account the plugin has seen, whic
 resolved to, and a ranked list of who else it might be.
 
 An account whose address matches a `User` profile is linked automatically — that is the same rule
-the catalog itself uses. Everything weaker (a shared address before the `@`, an identical display
+the catalog itself uses. Where the organisation [uses several domains](#e-mail-domains), the address
+matches on any of them. Everything weaker (a shared address before the `@`, an identical display
 name, a username that matches the directory address, a partial name match) is *offered* and linked
 only when somebody confirms it. **Nothing is merged on a name resemblance alone**: two people who
 share a surname would silently become one contributor, and a merge nobody asked for is far harder to
 notice than a row that stayed separate. A manual link is never overwritten by the automatic rule.
+
+A directory that names people after their address renames them when the address changes. The accounts
+linked by address follow to the new name on the next discovery pass, half-hourly by default. One that
+was linked by hand stays as it was linked.
 
 Links are applied when a row is built rather than when a measurement is taken, so correcting one is
 retroactive across every window the plugin has ever collected. An account nobody has linked keeps a

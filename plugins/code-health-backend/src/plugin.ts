@@ -216,6 +216,8 @@ export const codeHealthPlugin = createBackendPlugin({
         const reconcile = new ReconcileIdentities({
           store,
           catalog: catalogReader,
+          directory: catalogReader,
+          equivalentEmailDomains: settings.identities.equivalentEmailDomains,
           logger: logger.child({ component: "identities" }),
         });
 
@@ -229,7 +231,9 @@ export const codeHealthPlugin = createBackendPlugin({
               retentionDays: settings.ingestion.retentionDays,
               now,
             });
-            await reconcile.run({ now });
+            // Renamed users are looked for on this pass alone. A rename is rare,
+            // and the pass after ingestion runs every few minutes.
+            await reconcile.run({ now, recheckLinks: true });
           },
         });
 

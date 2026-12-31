@@ -49,6 +49,26 @@ export interface Config {
      */
     administrators?: string[];
 
+    identities?: {
+      /**
+       * E-mail domains the organisation uses side by side, such as `acme.com`
+       * and `acme.io` while it moves from one to the other. Empty by default.
+       *
+       * An account links by itself to the catalog user on the same e-mail
+       * address. With domains listed here, an address on one of them also
+       * matches the user with the same name before the `@` on another, so
+       * `jane@acme.com` in BambooHR finds `jane@acme.io` in the catalog. An
+       * exact match wins, and a name that belongs to different users on the
+       * other domains is left for somebody to link by hand.
+       *
+       * List only domains the organisation controls, on which one name is never
+       * two people.
+       *
+       * @visibility backend
+       */
+      equivalentEmailDomains?: string[];
+    };
+
     workingTime?: {
       /**
        * IANA name of the time zone people's days are read in, such as

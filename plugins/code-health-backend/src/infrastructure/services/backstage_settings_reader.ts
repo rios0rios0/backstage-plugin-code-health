@@ -219,6 +219,31 @@ const readAdministrators = (
   });
 };
 
+/** Labels with a dot between them, which is all a name has to be to stand after an `@`. */
+const EMAIL_DOMAIN = /^[^\s@.]+(?:\.[^\s@.]+)+$/u;
+
+/**
+ * The e-mail domains the organisation uses side by side.
+ *
+ * `@acme.com` is read as `acme.com`. An entry that is no domain is skipped with
+ * a warning, for the reason a malformed administrator is.
+ */
+const readEquivalentEmailDomains = (
+  config: Config | undefined,
+  logger: LoggerService | undefined,
+): readonly string[] => {
+  const domains = readStringList(config, "identities.equivalentEmailDomains").flatMap((entry) => {
+    const domain = entry.trim().toLowerCase().replace(/^@/u, "");
+    if (EMAIL_DOMAIN.test(domain)) return [domain];
+
+    logger?.warn(
+      `ignoring \`codeHealth.identities.equivalentEmailDomains\` entry ${entry}: it is not a domain`,
+    );
+    return [];
+  });
+  return [...new Set(domains)];
+};
+
 const readEntityFilters = (config: Config | undefined): readonly EntityFilter[] => {
   const filters = config?.getOptional("catalog.entityFilter");
   if (!Array.isArray(filters) || filters.length === 0) return DEFAULT_ENTITY_FILTERS;
@@ -251,6 +276,7 @@ export const readCodeHealthSettings = (
 
   return {
     administrators: readAdministrators(config, logger),
+    identities: { equivalentEmailDomains: readEquivalentEmailDomains(config, logger) },
     bambooHr: readBambooHrSettings(config?.getOptionalConfig("bambooHr"), logger),
     workingTime: { timeZone: readTimeZone(config, logger) },
     claude: {

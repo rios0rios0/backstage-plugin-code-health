@@ -81,7 +81,7 @@ const startBackend = async (
   });
 
   started.push(backend);
-  return backend;
+  return { server: backend.server, knex };
 };
 
 /**
@@ -1017,6 +1017,69 @@ describe("codeHealthPlugin", () => {
 
       // then
       expect(response.body.ownership).toEqual({ entityRef: null, owners: [] });
+    });
+  });
+
+  describe("linking accounts by e-mail", () => {
+    /** An employee record as the nightly pass stores it, on the old domain. */
+    const employee = {
+      source: "bamboohr",
+      source_key: "101",
+      display_name: "Jane Doe",
+      email: "jane@acme.com",
+      first_seen_at: new Date(),
+      last_seen_at: new Date(),
+    };
+    const linkOf = async (server: Parameters<typeof request>[0]) => {
+      const response = await request(server)
+        .get("/api/code-health/v1/identities")
+        .query({ source: "bamboohr" });
+      return response.body.items[0]?.link;
+    };
+    /** Runs the background tasks, which the test scheduler does once at start-up and then on request. */
+    const refreshUntil = (
+      server: Parameters<typeof request>[0],
+      isDone: (link: { entityRef: string } | null) => boolean,
+    ) =>
+      waitFor(async () => {
+        await request(server).post("/api/code-health/v1/refresh");
+        return isDone(await linkOf(server));
+      });
+
+    it("should link across the domains the configuration calls equivalent", async () => {
+      // given
+      const { server, knex } = await startBackend([aUser("jane", "Jane Doe", "jane@acme.io")], {
+        identities: { equivalentEmailDomains: ["acme.com", "acme.io"] },
+      });
+
+      // when
+      await knex("code_health_identities").insert(employee);
+      await refreshUntil(server, (link) => link !== null);
+
+      // then
+      expect(await linkOf(server)).toMatchObject({
+        entityRef: "user:default/jane",
+        origin: "catalog-email",
+      });
+    });
+
+    it("should follow a user the catalog has renamed", async () => {
+      // given
+      const { server, knex } = await startBackend([aUser("jane", "Jane Doe", "jane@acme.com")]);
+
+      // when
+      await knex("code_health_identities").insert(employee);
+      await knex("code_health_identity_links").insert({
+        source: "bamboohr",
+        source_key: "101",
+        entity_ref: "user:default/jane_acme.com",
+        origin: "catalog-email",
+        linked_at: new Date(),
+      });
+      await refreshUntil(server, (link) => link?.entityRef !== "user:default/jane_acme.com");
+
+      // then
+      expect(await linkOf(server)).toMatchObject({ entityRef: "user:default/jane" });
     });
   });
 

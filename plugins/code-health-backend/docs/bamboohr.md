@@ -186,6 +186,12 @@ anything, and the rest wait on the Identities screen like any other account.
 Links are applied when a row is built, so linking somebody today takes their
 days off out of last March as well.
 
+If everybody is marked as having no BambooHR account, compare the domain of the
+work e-mails in BambooHR with the one on the catalog's users. While a company
+changes its domain the two can differ for months. Listing both under
+`codeHealth.identities.equivalentEmailDomains` links the employees on the next
+pass, without waiting for the nightly one.
+
 An employee nobody has linked changes nothing. Days off never put somebody on
 the dashboard, so a company whose engineers are a tenth of it does not find the
 other nine tenths in the contributors table. People who left before the retained

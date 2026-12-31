@@ -284,6 +284,11 @@ GET  /access                      POST /ingestion/reset        POST /refresh
 - **Only an e-mail match links an account automatically** — the same rule the catalog uses for a
   `User`. Anything weaker is *offered* as a ranked suggestion and applied only on confirmation, and
   a manual link is never overwritten by the automatic rule (the store enforces this, not the caller).
+  An address also matches on the domains `codeHealth.identities.equivalentEmailDomains` names, while
+  they lead to one user. Discovery moves an automatic link whose user is gone from the catalog to the
+  user its address matches, and keeps it when there is none.
+- **The catalog is asked about addresses a hundred at a time.** The filter travels in the URL, and
+  Node refuses the whole lookup past 16 KB, which would leave nobody linked.
 - **Integration columns are gated on configuration, not on data.** `/v1/capabilities` reports which
   integrations the backend was configured with, and each column group is a factory called only when
   its flag is set. Inferring presence from whether a row carries a value cannot tell a switched-off

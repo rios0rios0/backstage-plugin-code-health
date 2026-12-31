@@ -7,7 +7,11 @@ import {
 } from "../../../src/domain/commands/link_identity";
 import { ListContributorSummaries } from "../../../src/domain/commands/list_contributor_summaries";
 import { ListIdentities } from "../../../src/domain/commands/list_identities";
-import { ReconcileIdentities } from "../../../src/domain/commands/reconcile_identities";
+import {
+  ReconcileIdentities,
+  type ReconcileIdentitiesOptions,
+} from "../../../src/domain/commands/reconcile_identities";
+import type { CatalogUser } from "../../../src/domain/services/catalog_reader";
 import { DiscoveredRepositoryBuilder } from "../../builders/discovered_repository_builder";
 import { EventBuilder } from "../../builders/event_builder";
 import { WakaTimeMetricsBuilder } from "../../builders/wakatime_metrics_builder";
@@ -24,7 +28,7 @@ const WINDOW = {
 
 const seed = async (
   identities: Array<{
-    source: "vcs" | "wakatime" | "jira" | "confluence";
+    source: "vcs" | "wakatime" | "jira" | "confluence" | "bamboohr";
     sourceKey: string;
     displayName?: string | null;
     email?: string | null;
@@ -358,8 +362,25 @@ describe("LinkIdentity", () => {
 });
 
 describe("ReconcileIdentities", () => {
-  const reconcile = (store: InMemoryCodeHealthStore, catalog: StubCatalogReader) =>
-    new ReconcileIdentities({ store, catalog, logger: new RecordingLogger() });
+  const reconcile = (
+    store: InMemoryCodeHealthStore,
+    catalog: StubCatalogReader,
+    options: Partial<ReconcileIdentitiesOptions> = {},
+  ) =>
+    new ReconcileIdentities({
+      store,
+      catalog,
+      directory: new StubDirectoryReader(),
+      equivalentEmailDomains: [],
+      logger: new RecordingLogger(),
+      ...options,
+    });
+
+  const aCatalogUser = (name: string): CatalogUser => ({
+    entityRef: `user:default/${name}`,
+    displayName: null,
+    picture: null,
+  });
 
   it("should link an account whose e-mail matches a catalog user", async () => {
     // given
@@ -476,9 +497,293 @@ describe("ReconcileIdentities", () => {
     expect(result.linked).toBe(0);
     expect(await store.listIdentityLinks()).toEqual([]);
   });
+
+  describe("while an organisation changes its e-mail domain", () => {
+    const equivalentEmailDomains = ["acme.com", "acme.io"];
+
+    it.each([
+      ["acme.com", "acme.io"],
+      ["acme.io", "acme.com"],
+    ])(
+      "should link an account on %s when the directory has the person on %s",
+      async (accountDomain, directoryDomain) => {
+        // given
+        // Every system moves on a day of its own, so either side can be the
+        // one that is still on the old domain.
+        const store = await seed([
+          { source: "bamboohr", sourceKey: "101", email: `Jane@${accountDomain}` },
+        ]);
+        const catalog = new StubCatalogReader().withUsers({
+          [`jane@${directoryDomain}`]: aCatalogUser("jane"),
+        });
+
+        // when
+        const result = await reconcile(store, catalog, { equivalentEmailDomains }).run({
+          now: NOW,
+        });
+
+        // then
+        expect(result.linked).toBe(1);
+        expect(await store.listIdentityLinks()).toEqual([
+          {
+            source: "bamboohr",
+            sourceKey: "101",
+            entityRef: "user:default/jane",
+            origin: "catalog-email",
+            linkedBy: null,
+            linkedAt: NOW,
+          },
+        ]);
+      },
+    );
+
+    it("should not link across domains nobody called equivalent", async () => {
+      // given
+      // The same name at a public provider is whoever registered it first.
+      const store = await seed([
+        { source: "wakatime", sourceKey: "jane", email: "jane@example.net" },
+        { source: "bamboohr", sourceKey: "101", email: "jane@acme.com" },
+      ]);
+      const catalog = new StubCatalogReader().withUsers({
+        "jane@acme.io": aCatalogUser("jane"),
+      });
+
+      // when
+      const undeclared = await reconcile(store, catalog).run({ now: NOW });
+      const declared = await reconcile(store, catalog, { equivalentEmailDomains }).run({
+        now: NOW,
+      });
+
+      // then
+      expect(undeclared.linked).toBe(0);
+      expect(declared.linked).toBe(1);
+      expect((await store.listIdentityLinks()).map((link) => link.source)).toEqual(["bamboohr"]);
+    });
+
+    it("should prefer the user on the account's own address", async () => {
+      // given
+      const store = await seed([{ source: "vcs", sourceKey: "jane", email: "jane@acme.com" }]);
+      const catalog = new StubCatalogReader().withUsers({
+        "jane@acme.io": aCatalogUser("jane.of.io"),
+        "jane@acme.com": aCatalogUser("jane.of.com"),
+      });
+
+      // when
+      await reconcile(store, catalog, { equivalentEmailDomains }).run({ now: NOW });
+
+      // then
+      const [link] = await store.listIdentityLinks();
+      expect(link?.entityRef).toBe("user:default/jane.of.com");
+    });
+
+    it("should leave an account alone when its name is two people's on the other domains", async () => {
+      // given
+      // Either could be the right one, and a wrong merge is close to invisible.
+      const store = await seed([{ source: "vcs", sourceKey: "jane", email: "jane@acme.com" }]);
+      const catalog = new StubCatalogReader().withUsers({
+        "jane@acme.io": aCatalogUser("jane.doe"),
+        "jane@acme.dev": aCatalogUser("jane.roe"),
+      });
+
+      // when
+      const result = await reconcile(store, catalog, {
+        equivalentEmailDomains: ["acme.com", "acme.io", "acme.dev"],
+      }).run({ now: NOW });
+
+      // then
+      expect(result.linked).toBe(0);
+      expect(await store.listIdentityLinks()).toEqual([]);
+    });
+  });
+
+  describe("when a linked user is no longer in the catalog", () => {
+    /** An account linked to a user whose entity has been renamed since. */
+    const aRenamedUser = async (origin: "manual" | "catalog-email") => {
+      const store = await seed([
+        { source: "vcs", sourceKey: "jane@acme.com", email: "jane@acme.com" },
+      ]);
+      await store.saveIdentityLink({
+        source: "vcs",
+        sourceKey: "jane@acme.com",
+        entityRef: "user:default/jane_acme.com",
+        origin,
+        linkedBy: null,
+        linkedAt: new Date("2026-01-01T00:00:00.000Z"),
+      });
+      return store;
+    };
+    /** The same person after the domain change: another name, and another address. */
+    const theNewName = () =>
+      new StubCatalogReader().withUsers({ "jane@acme.io": aCatalogUser("jane_acme.io") });
+    const equivalentEmailDomains = ["acme.com", "acme.io"];
+
+    it("should move an automatic link to the user the address belongs to now", async () => {
+      // given
+      // A directory that names people after their address renames every one of
+      // them when the domain changes. The old name leaves its accounts on a row
+      // of their own, apart from whatever was linked since.
+      const store = await aRenamedUser("catalog-email");
+      const logger = new RecordingLogger();
+
+      // when
+      const result = await reconcile(store, theNewName(), {
+        equivalentEmailDomains,
+        logger,
+      }).run({ now: NOW, recheckLinks: true });
+
+      // then
+      expect(result.linked).toBe(1);
+      const [link] = await store.listIdentityLinks();
+      expect(link).toMatchObject({
+        entityRef: "user:default/jane_acme.io",
+        origin: "catalog-email",
+        linkedAt: NOW,
+      });
+      expect(logger.at("info")).toEqual([
+        "moved 1 of 1 accounts linked to a user the catalog no longer has to the one their e-mail matches now",
+      ]);
+    });
+
+    it("should keep the link when the address belongs to nobody now", async () => {
+      // given
+      // Somebody who left. What they did stays on the row it was always on.
+      const store = await aRenamedUser("catalog-email");
+
+      // when
+      const result = await reconcile(store, new StubCatalogReader()).run({
+        now: NOW,
+        recheckLinks: true,
+      });
+
+      // then
+      expect(result.linked).toBe(0);
+      const [link] = await store.listIdentityLinks();
+      expect(link?.entityRef).toBe("user:default/jane_acme.com");
+    });
+
+    it("should never move a manual link", async () => {
+      // given
+      const store = await aRenamedUser("manual");
+
+      // when
+      const result = await reconcile(store, theNewName(), { equivalentEmailDomains }).run({
+        now: NOW,
+        recheckLinks: true,
+      });
+
+      // then
+      expect(result.linked).toBe(0);
+      const [link] = await store.listIdentityLinks();
+      expect(link?.entityRef).toBe("user:default/jane_acme.com");
+    });
+
+    it("should leave a link alone while its user is still there", async () => {
+      // given
+      const store = await aRenamedUser("catalog-email");
+      const catalog = theNewName();
+      const directory = new StubDirectoryReader([
+        {
+          entityRef: "user:default/jane_acme.com",
+          displayName: "Jane",
+          email: null,
+          picture: null,
+        },
+      ]);
+
+      // when
+      const result = await reconcile(store, catalog, { directory, equivalentEmailDomains }).run({
+        now: NOW,
+        recheckLinks: true,
+      });
+
+      // then
+      expect(result.linked).toBe(0);
+      expect(catalog.emailLookups).toEqual([]);
+      const [link] = await store.listIdentityLinks();
+      expect(link?.entityRef).toBe("user:default/jane_acme.com");
+    });
+
+    it("should look for missing users only when asked to", async () => {
+      // given
+      // Ingestion links every few minutes, and a rename can wait for discovery.
+      const store = await aRenamedUser("catalog-email");
+      const directory = new StubDirectoryReader();
+
+      // when
+      const result = await reconcile(store, theNewName(), {
+        directory,
+        equivalentEmailDomains,
+      }).run({ now: NOW });
+
+      // then
+      expect(result.linked).toBe(0);
+      expect(directory.refLookups).toEqual([]);
+    });
+  });
 });
 
 describe("the linking chain, end to end", () => {
+  it("should take somebody's leave off their working days when BambooHR is on the other domain", async () => {
+    // given
+    // The directory moved to the new domain and BambooHR has not, so the two
+    // addresses of one person differ in nothing but the domain.
+    const store = await seed([
+      { source: "vcs", sourceKey: "jane@acme.io", email: "jane@acme.io" },
+      { source: "bamboohr", sourceKey: "101", displayName: "Jane Doe", email: "jane@acme.com" },
+    ]);
+    const repository = DiscoveredRepositoryBuilder.create().build();
+    await store.syncRepositories({ discovered: [repository], retentionDays: 365, now: NOW });
+    await store.commitIngestion({
+      repositoryId: repository.id,
+      events: [
+        EventBuilder.commit()
+          .withRepository(repository.id)
+          .withActor("jane@acme.io")
+          .at("2026-08-10T10:00:00.000Z")
+          .build(),
+      ],
+      chunk: { repositoryId: repository.id, kinds: ["commit"], days: [], ingestedAt: NOW },
+      status: "active",
+      now: NOW,
+    });
+    await store.saveContributorMetrics({
+      source: "bamboohr",
+      day: "2026-08-11",
+      capturedAt: NOW,
+      metrics: new Map([["101", { leave: 1, holiday: false }]]),
+    });
+    const catalog = new StubCatalogReader().withUsers({
+      "jane@acme.io": { entityRef: "user:default/jane", displayName: "Jane Doe", picture: null },
+    });
+    const rowAfterLinking = async (equivalentEmailDomains: readonly string[]) => {
+      await new ReconcileIdentities({
+        store,
+        catalog,
+        directory: new StubDirectoryReader(),
+        equivalentEmailDomains,
+        logger: new RecordingLogger(),
+      }).run({ now: NOW });
+      const [row] = await new ListContributorSummaries({
+        store,
+        now: () => new Date("2026-08-31T00:00:00.000Z"),
+      }).run({
+        from: new Date("2026-08-10T00:00:00.000Z"),
+        to: new Date("2026-08-15T00:00:00.000Z"),
+      });
+      return { sources: row?.identities.map(({ source }) => source), time: row?.workingTime };
+    };
+
+    // when
+    const before = await rowAfterLinking([]);
+    const after = await rowAfterLinking(["acme.com", "acme.io"]);
+
+    // then
+    expect(before.sources).toEqual(["vcs"]);
+    expect(before.time).toMatchObject({ weekdays: 5, leaveDays: 0 });
+    expect(after.sources?.toSorted()).toEqual(["bamboohr", "vcs"]);
+    expect(after.time).toMatchObject({ weekdays: 5, leaveDays: 1 });
+  });
+
   it("should put a commit author and a WakaTime account on one row once both are linked", async () => {
     // given
     // The whole point of the machinery: ingestion observes the commit author,
@@ -560,6 +865,8 @@ describe("the linking chain, end to end", () => {
     await new ReconcileIdentities({
       store,
       catalog,
+      directory,
+      equivalentEmailDomains: [],
       logger: new RecordingLogger(),
     }).run({ now: NOW });
 
