@@ -1,3 +1,0 @@
-kind: 'Security'
-body: 'raised `js-yaml` to `3.15.3` and `4.3.3` and `ws` to `7.5.16` and `8.23.4`, closing the five high-severity advisories published on 2026-12-30 and 2026-12-31 (GHSA-2xrw-5p2q-h55j, GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525), which failed the `sca:yarn-audit` job on every branch. All of them arrive through development dependencies, so none is part of what the published packages install'
-time: '2026-12-31T22:15:06.329471521Z'
