@@ -73,6 +73,15 @@ const isEmail = (value: string): boolean => value.includes("@");
  */
 export const MAX_DIRECTORY_USERS = 5000;
 
+/**
+ * How many addresses one lookup asks the catalog about.
+ *
+ * The filter travels in the URL, and Node refuses a request whose URL and
+ * headers come to more than 16 KB. Between 250 and 300 addresses do. It is the
+ * whole lookup that is refused, so one person too many leaves nobody linked.
+ */
+export const MAX_EMAILS_PER_LOOKUP = 100;
+
 const toDirectoryUser = (entity: Entity): DirectoryUser => {
   const profile = (entity.spec as { profile?: Record<string, unknown> } | undefined)?.profile;
   const namespace = entity.metadata.namespace ?? "default";
@@ -122,22 +131,25 @@ export class BackstageCatalogReader implements CatalogReader, DirectoryReader {
     if (wanted.length === 0) return new Map();
 
     const credentials = await this.auth.getOwnServiceCredentials();
-    const { items } = await this.catalog.getEntities(
-      { filter: { kind: "User", "spec.profile.email": wanted }, fields: USER_FIELDS },
-      { credentials },
-    );
-
     const found = new Map<string, CatalogUser>();
-    for (const item of items) {
-      const profile = (item.spec as { profile?: Record<string, unknown> } | undefined)?.profile;
-      const email = typeof profile?.email === "string" ? profile.email.toLowerCase() : undefined;
-      if (email === undefined) continue;
-      const namespace = item.metadata.namespace ?? "default";
-      found.set(email, {
-        entityRef: `user:${namespace}/${item.metadata.name}`,
-        displayName: typeof profile?.displayName === "string" ? profile.displayName : null,
-        picture: typeof profile?.picture === "string" ? profile.picture : null,
-      });
+    for (let index = 0; index < wanted.length; index += MAX_EMAILS_PER_LOOKUP) {
+      const batch = wanted.slice(index, index + MAX_EMAILS_PER_LOOKUP);
+      const { items } = await this.catalog.getEntities(
+        { filter: { kind: "User", "spec.profile.email": batch }, fields: USER_FIELDS },
+        { credentials },
+      );
+
+      for (const item of items) {
+        const profile = (item.spec as { profile?: Record<string, unknown> } | undefined)?.profile;
+        const email = typeof profile?.email === "string" ? profile.email.toLowerCase() : undefined;
+        if (email === undefined) continue;
+        const namespace = item.metadata.namespace ?? "default";
+        found.set(email, {
+          entityRef: `user:${namespace}/${item.metadata.name}`,
+          displayName: typeof profile?.displayName === "string" ? profile.displayName : null,
+          picture: typeof profile?.picture === "string" ? profile.picture : null,
+        });
+      }
     }
     return found;
   }

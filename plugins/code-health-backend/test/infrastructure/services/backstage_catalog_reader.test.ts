@@ -1,10 +1,12 @@
 import type { AuthService } from "@backstage/backend-plugin-api";
+import { CatalogClient } from "@backstage/catalog-client";
 import type { Entity } from "@backstage/catalog-model";
 import type { CatalogService } from "@backstage/plugin-catalog-node";
 import {
   BackstageCatalogReader,
   MAX_OWNERSHIP_DEPTH,
 } from "../../../src/infrastructure/services/backstage_catalog_reader";
+import { TestProviderServer } from "../../doubles/test_provider_server";
 
 interface RecordedQuery {
   readonly filter: unknown;
@@ -252,6 +254,43 @@ describe("BackstageCatalogReader.findUsersByEmail", () => {
 
     // then
     expect([...found.keys()]).toEqual(["jane@example.com"]);
+  });
+
+  describe("against a real server", () => {
+    const server = new TestProviderServer();
+
+    beforeAll(() => server.start());
+    afterAll(() => server.stop());
+
+    it("should find everybody when the addresses do not fit in one request", async () => {
+      // given
+      // The filter travels in the URL. Node refuses one that long with a 431,
+      // and a lookup that is refused links nobody at all, which is what a
+      // company of a few hundred people would be left with.
+      const emails = Array.from(
+        { length: 400 },
+        (_unused, index) => `firstname.lastname.${index}@example.com`,
+      );
+      server.on("/entities", ({ query }) => ({
+        body: emails
+          .filter((email) => query.get("filter")?.split(",").includes(`spec.profile.email=${email}`))
+          .map((email) => aUser({ name: email.replace("@", "_"), email })),
+      }));
+      const client = new CatalogClient({
+        discoveryApi: { getBaseUrl: async () => server.baseUrl },
+      });
+      const catalog = {
+        getEntities: (query: Parameters<CatalogClient["getEntities"]>[0]) =>
+          client.getEntities(query, { token: "fixture-token-placeholder" }),
+      } as unknown as CatalogService;
+
+      // when
+      const found = await new BackstageCatalogReader(catalog, stubAuth()).findUsersByEmail(emails);
+
+      // then
+      expect([...found.keys()].sort()).toEqual([...emails].sort());
+      expect(server.requestsFor("/entities").length).toBeGreaterThan(1);
+    });
   });
 });
 

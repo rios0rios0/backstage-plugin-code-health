@@ -79,7 +79,8 @@ Hexagonal: `domain/` holds entities, commands and ports; `infrastructure/` holds
 | `src/domain/commands/capture_repository_snapshots.ts` | Daily current-state capture — the repositories the last pass never reached first — and every optional enricher's pass, each on its own allowance |
 | `src/domain/entities/snapshot_allowances.ts` | One request allowance per source of the snapshot pass — the repository loop, Sonar, BambooHR, WakaTime, Jira, Confluence, Claude Code — with what each spent, which were refused a request, and the setting that sizes each |
 | `src/domain/entities/person_directory.ts` | Which person an account belongs to and whether that person is measured, built per request from the link and exclusion tables; `loadPersonDirectory`, `measuredEvents` and `measuredContributorMetrics` are the one way every read applies both |
-| `src/domain/commands/reconcile_identities.ts` | The one automatic link: an account whose e-mail matches a catalog `User` |
+| `src/domain/commands/reconcile_identities.ts` | The one automatic link: an account whose e-mail matches a catalog `User`. On the discovery pass it also moves the automatic links whose user is gone from the catalog |
+| `src/domain/entities/email_domains.ts` | The same address on the domains `codeHealth.identities.equivalentEmailDomains` names, for an organisation that is between two |
 | `src/domain/commands/link_identity.ts` / `list_identities.ts` | The Identities screen's read and its two linking writes |
 | `src/domain/commands/list_directory_users.ts` | The "like" search behind the link picker: the directory enumerated once per query and filtered by name, address and entity name |
 | `src/domain/commands/exclude_identity.ts` | The Identities screen's other two writes: taking an account out of every measurement under a named reason, and putting it back |
@@ -532,6 +533,22 @@ The wire contract, and the pure functions both sides have to agree on.
   merge nobody asked for is far harder to notice than a row that stayed separate. A manual link is
   never overwritten by the automatic rule; the store enforces that rather than trusting callers,
   since reconciliation runs on every ingestion pass.
+- **The same name on another domain is the same person only where the operator says so.**
+  `codeHealth.identities.equivalentEmailDomains` names the domains, and is empty by default. The
+  account's own address is tried first, and the equivalent ones settle it only while they lead to one
+  user. It works in both directions, because either side of a domain change can be the one that has
+  not moved yet.
+- **An automatic link follows a renamed user, and never gives up a link it cannot replace.** A
+  directory that names people after their address renames them when it changes, which left their old
+  accounts on a row of their own. Discovery looks up the user of every automatic link and moves those
+  whose user is gone, but only onto a user the address matches: somebody who left keeps the row their
+  work was always on. The person's role is stored under the old name too, so it is assigned under the
+  new one first, or a lead would be scored as an engineer from the next read on. The pass after
+  ingestion skips all of it, because it runs every few minutes.
+- **The catalog is asked about addresses a hundred at a time.** `getEntities` sends its filter in the
+  URL, and Node answers 431 once the URL and the headers pass 16 KB, which is between 250 and 300
+  addresses. The refusal is of the whole lookup, so in one piece a company of that size had nobody
+  linked at all. The test for it runs the real client against a real server.
 - **Integration columns are gated on configuration, not on data.** `/v1/capabilities` reports which
   integrations the backend was configured with, and each column group is a *factory* the table calls
   only when its flag is set. Inferring it from whether a row carries a value cannot tell a

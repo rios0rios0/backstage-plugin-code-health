@@ -506,6 +506,45 @@ describe("readCodeHealthSettings", () => {
     });
   });
 
+  describe("equivalent e-mail domains", () => {
+    it("should hold no domains equivalent by default", () => {
+      // given / when / then
+      expect(read({}).identities.equivalentEmailDomains).toEqual([]);
+    });
+
+    it("should read each domain once, however it is written", () => {
+      // given / when
+      const settings = read({
+        codeHealth: {
+          identities: { equivalentEmailDomains: ["acme.com", " @ACME.io ", "Acme.com"] },
+        },
+      });
+
+      // then
+      expect(settings.identities.equivalentEmailDomains).toEqual(["acme.com", "acme.io"]);
+    });
+
+    it.each(["acme", "jane@acme.com", "acme .com", "acme.", ".com"])(
+      "should skip %s, which is no domain, and say so",
+      (entry) => {
+        // given
+        const logger = new RecordingLogger();
+        const config = new ConfigReader({
+          codeHealth: { identities: { equivalentEmailDomains: [entry, "acme.io"] } },
+        });
+
+        // when
+        const settings = readCodeHealthSettings(config, logger);
+
+        // then
+        expect(settings.identities.equivalentEmailDomains).toEqual(["acme.io"]);
+        expect(logger.at("warn")).toEqual([
+          `ignoring \`codeHealth.identities.equivalentEmailDomains\` entry ${entry}: it is not a domain`,
+        ]);
+      },
+    );
+  });
+
   describe("administrators", () => {
     it("should name nobody by default", () => {
       // given / when
