@@ -20,6 +20,12 @@ export interface ReconcileIdentitiesResult {
   readonly linked: number;
 }
 
+/** A person the catalog had under one name, and the name it has them under now. */
+interface Renaming {
+  readonly from: string;
+  readonly to: string;
+}
+
 /**
  * The user an account belongs to, going by its addresses.
  *
@@ -67,8 +73,8 @@ export class ReconcileIdentities {
    *
    * A directory that names people after their address renames them when the
    * address changes. The old name would keep their accounts on a row apart from
-   * everything linked since. It costs a lookup of every linked user, so the
-   * caller decides how often that is worth it.
+   * everything linked since, and their role with it. It costs a lookup of every
+   * linked user, so the caller decides how often that is worth it.
    */
   async run(input: { now: Date; recheckLinks?: boolean }): Promise<ReconcileIdentitiesResult> {
     const { store, catalog, equivalentEmailDomains, logger } = this.options;
@@ -79,15 +85,17 @@ export class ReconcileIdentities {
     ]);
 
     const linked = new Set(links.map(identityKey));
-    const outdated = input.recheckLinks ? await this.outdatedLinks(links) : new Set<string>();
+    const outdated = input.recheckLinks
+      ? await this.outdatedLinks(links)
+      : new Map<string, string>();
     const open = identities.flatMap((identity) => {
       const key = identityKey(identity);
-      const isOutdated = outdated.has(key);
-      if (identity.email === null || (linked.has(key) && !isOutdated)) return [];
+      const formerRef = outdated.get(key);
+      if (identity.email === null || (linked.has(key) && formerRef === undefined)) return [];
       return [
         {
           identity,
-          isOutdated,
+          formerRef,
           own: identity.email.toLowerCase(),
           equivalents: equivalentAddressesOf(identity.email, equivalentEmailDomains),
         },
@@ -103,46 +111,98 @@ export class ReconcileIdentities {
       open.flatMap(({ own, equivalents }) => [own, ...equivalents]),
     );
 
-    let created = 0;
-    let moved = 0;
-    for (const { identity, isOutdated, own, equivalents } of open) {
+    const matched = open.flatMap(({ identity, formerRef, own, equivalents }) => {
       const user = ownerOf(own, equivalents, users);
-      if (user === undefined) continue;
+      return user === undefined ? [] : [{ identity, formerRef, entityRef: user.entityRef }];
+    });
+    const renamings = matched.flatMap(({ formerRef, entityRef }) =>
+      formerRef === undefined ? [] : [{ from: formerRef, to: entityRef }],
+    );
 
+    // Before the links. A pass that dies in between finds them still outdated
+    // and does both again. The other way round, the role would be left behind.
+    await this.carryRoles(renamings);
+    for (const { identity, entityRef } of matched) {
       await store.saveIdentityLink({
         source: identity.source,
         sourceKey: identity.sourceKey,
-        entityRef: user.entityRef,
+        entityRef,
         origin: "catalog-email",
         linkedBy: null,
         linkedAt: input.now,
       });
-      if (isOutdated) moved += 1;
-      else created += 1;
     }
 
+    const created = matched.length - renamings.length;
     if (created > 0) {
-      const unlinked = open.filter(({ isOutdated }) => !isOutdated).length;
+      const unlinked = open.filter(({ formerRef }) => formerRef === undefined).length;
       logger.info(
         `linked ${created} of ${unlinked} unlinked accounts to catalog users by e-mail`,
       );
     }
-    if (moved > 0) {
+    if (renamings.length > 0) {
       logger.info(
-        `moved ${moved} of ${outdated.size} accounts linked to a user the catalog no longer has to ` +
-          "the one their e-mail matches now",
+        `moved ${renamings.length} of ${outdated.size} accounts linked to a user the catalog no ` +
+          "longer has to the one their e-mail matches now",
       );
     }
 
-    return { observed: identities.length, linked: created + moved };
+    return { observed: identities.length, linked: matched.length };
   }
 
-  /** The accounts linked automatically to a user the catalog no longer has. */
-  private async outdatedLinks(links: readonly IdentityLinkRecord[]): Promise<ReadonlySet<string>> {
+  /**
+   * The accounts linked automatically to a user the catalog no longer has, with
+   * the name of that user.
+   */
+  private async outdatedLinks(
+    links: readonly IdentityLinkRecord[],
+  ): Promise<ReadonlyMap<string, string>> {
     const automatic = links.filter(({ origin }) => origin !== "manual");
     const users = await this.options.directory.getUsersByRef(
       automatic.map(({ entityRef }) => entityRef),
     );
-    return new Set(automatic.filter(({ entityRef }) => !users.has(entityRef)).map(identityKey));
+    return new Map(
+      automatic
+        .filter(({ entityRef }) => !users.has(entityRef))
+        .map((link) => [identityKey(link), link.entityRef]),
+    );
+  }
+
+  /**
+   * Gives a renamed user the role they had under their old name.
+   *
+   * A role is stored under the user somebody is linked to, so left alone it
+   * would apply to nobody, and a lead would be scored as an engineer overnight.
+   * The latest assignment stands, as it does wherever roles are read. Accounts
+   * of one old name that went to different users say nothing about whose role it
+   * was, so none of them gets it.
+   */
+  private async carryRoles(renamings: readonly Renaming[]): Promise<void> {
+    if (renamings.length === 0) return;
+
+    const { store, logger } = this.options;
+    const roles = new Map(
+      (await store.listContributorRoles()).map((role) => [role.personKey, role]),
+    );
+    const newNames = new Map<string, Set<string>>();
+    for (const { from, to } of renamings) {
+      newNames.set(from, (newNames.get(from) ?? new Set<string>()).add(to));
+    }
+
+    let carried = 0;
+    for (const [from, [to, ...others]] of newNames) {
+      const role = roles.get(from);
+      if (role === undefined || to === undefined || others.length > 0) continue;
+      const current = roles.get(to);
+      if (current !== undefined && current.assignedAt >= role.assignedAt) continue;
+
+      const record = { ...role, personKey: to };
+      await store.saveContributorRole(record);
+      roles.set(to, record);
+      carried += 1;
+    }
+    if (carried > 0) {
+      logger.info(`assigned ${carried} roles under the new name of a user the catalog renamed`);
+    }
   }
 }

@@ -542,7 +542,9 @@ The wire contract, and the pure functions both sides have to agree on.
   directory that names people after their address renames them when it changes, which left their old
   accounts on a row of their own. Discovery looks up the user of every automatic link and moves those
   whose user is gone, but only onto a user the address matches: somebody who left keeps the row their
-  work was always on. The pass after ingestion skips that lookup, because it runs every few minutes.
+  work was always on. The person's role is stored under the old name too, so it is assigned under the
+  new one first, or a lead would be scored as an engineer from the next read on. The pass after
+  ingestion skips all of it, because it runs every few minutes.
 - **The catalog is asked about addresses a hundred at a time.** `getEntities` sends its filter in the
   URL, and Node answers 431 once the URL and the headers pass 16 KB, which is between 250 and 300
   addresses. The refusal is of the whole lookup, so in one piece a company of that size had nobody

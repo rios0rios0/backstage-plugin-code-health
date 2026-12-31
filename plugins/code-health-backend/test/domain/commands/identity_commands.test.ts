@@ -11,6 +11,7 @@ import {
   ReconcileIdentities,
   type ReconcileIdentitiesOptions,
 } from "../../../src/domain/commands/reconcile_identities";
+import { loadPersonDirectory } from "../../../src/domain/entities/person_directory";
 import type { CatalogUser } from "../../../src/domain/services/catalog_reader";
 import { DiscoveredRepositoryBuilder } from "../../builders/discovered_repository_builder";
 import { EventBuilder } from "../../builders/event_builder";
@@ -642,6 +643,148 @@ describe("ReconcileIdentities", () => {
       expect(logger.at("info")).toEqual([
         "moved 1 of 1 accounts linked to a user the catalog no longer has to the one their e-mail matches now",
       ]);
+    });
+
+    describe("and an administrator had given them a role", () => {
+      const OLD_NAME = "user:default/jane_acme.com";
+      const NEW_NAME = "user:default/jane_acme.io";
+      const aLead = (personKey: string, assignedAt: string) => ({
+        personKey,
+        role: "lead" as const,
+        assignedBy: "user:default/admin",
+        assignedAt: new Date(assignedAt),
+      });
+
+      it("should score them in the same role under the new name", async () => {
+        // given
+        // The role is stored under the old name. Left there it would apply to
+        // nobody, and a lead would be scored as an engineer from one day to the
+        // next.
+        const store = await aRenamedUser("catalog-email");
+        await store.saveContributorRole(aLead(OLD_NAME, "2026-02-01T00:00:00.000Z"));
+        const logger = new RecordingLogger();
+
+        // when
+        await reconcile(store, theNewName(), { equivalentEmailDomains, logger }).run({
+          now: NOW,
+          recheckLinks: true,
+        });
+
+        // then
+        expect((await loadPersonDirectory(store)).roleOf(NEW_NAME)).toBe("lead");
+        // Who decided it, and when, is still what an administrator reads there.
+        expect(await store.listContributorRoles()).toContainEqual(
+          aLead(NEW_NAME, "2026-02-01T00:00:00.000Z"),
+        );
+        expect(logger.at("info")).toContain(
+          "assigned 1 roles under the new name of a user the catalog renamed",
+        );
+      });
+
+      it("should keep a role given under the new name since", async () => {
+        // given
+        const store = await aRenamedUser("catalog-email");
+        await store.saveContributorRole(aLead(OLD_NAME, "2026-02-01T00:00:00.000Z"));
+        await store.saveContributorRole({
+          ...aLead(NEW_NAME, "2026-03-01T00:00:00.000Z"),
+          role: "engineer",
+        });
+
+        // when
+        await reconcile(store, theNewName(), { equivalentEmailDomains }).run({
+          now: NOW,
+          recheckLinks: true,
+        });
+
+        // then
+        expect((await loadPersonDirectory(store)).roleOf(NEW_NAME)).toBe("engineer");
+      });
+
+      it("should take the latest role when two old names were one person", async () => {
+        // given
+        // A directory that went back and forth leaves two names behind.
+        const store = await aRenamedUser("catalog-email");
+        await store.recordObservedIdentities({
+          identities: [
+            {
+              source: "wakatime",
+              sourceKey: "jane",
+              displayName: null,
+              email: "jane@acme.io",
+              avatarUrl: null,
+              profileUrl: null,
+            },
+          ],
+          now: NOW,
+        });
+        await store.saveIdentityLink({
+          source: "wakatime",
+          sourceKey: "jane",
+          entityRef: "user:default/jane",
+          origin: "catalog-email",
+          linkedBy: null,
+          linkedAt: NOW,
+        });
+        await store.saveContributorRole(aLead("user:default/jane", "2026-04-01T00:00:00.000Z"));
+        await store.saveContributorRole({
+          ...aLead(OLD_NAME, "2026-02-01T00:00:00.000Z"),
+          role: "engineer",
+        });
+
+        // when
+        await reconcile(store, theNewName(), { equivalentEmailDomains }).run({
+          now: NOW,
+          recheckLinks: true,
+        });
+
+        // then
+        expect((await loadPersonDirectory(store)).roleOf(NEW_NAME)).toBe("lead");
+      });
+
+      it("should give it to nobody when their accounts went to different people", async () => {
+        // given
+        // Two accounts of one old name now match two users, so there is no
+        // telling which of them the role was meant for.
+        const store = await aRenamedUser("catalog-email");
+        await store.recordObservedIdentities({
+          identities: [
+            {
+              source: "wakatime",
+              sourceKey: "jane",
+              displayName: null,
+              email: "j.doe@acme.com",
+              avatarUrl: null,
+              profileUrl: null,
+            },
+          ],
+          now: NOW,
+        });
+        await store.saveIdentityLink({
+          source: "wakatime",
+          sourceKey: "jane",
+          entityRef: OLD_NAME,
+          origin: "catalog-email",
+          linkedBy: null,
+          linkedAt: NOW,
+        });
+        await store.saveContributorRole(aLead(OLD_NAME, "2026-02-01T00:00:00.000Z"));
+        const catalog = new StubCatalogReader().withUsers({
+          "jane@acme.io": aCatalogUser("jane_acme.io"),
+          "j.doe@acme.io": aCatalogUser("j.doe_acme.io"),
+        });
+
+        // when
+        const result = await reconcile(store, catalog, { equivalentEmailDomains }).run({
+          now: NOW,
+          recheckLinks: true,
+        });
+
+        // then
+        expect(result.linked).toBe(2);
+        const people = await loadPersonDirectory(store);
+        expect(people.roleOf(NEW_NAME)).toBe("engineer");
+        expect(people.roleOf("user:default/j.doe_acme.io")).toBe("engineer");
+      });
     });
 
     it("should keep the link when the address belongs to nobody now", async () => {

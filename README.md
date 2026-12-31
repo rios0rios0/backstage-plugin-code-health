@@ -405,8 +405,8 @@ share a surname would silently become one contributor, and a merge nobody asked 
 notice than a row that stayed separate. A manual link is never overwritten by the automatic rule.
 
 A directory that names people after their address renames them when the address changes. The accounts
-linked by address follow to the new name on the next discovery pass, half-hourly by default. One that
-was linked by hand stays as it was linked.
+linked by address follow to the new name on the next discovery pass, half-hourly by default, and so
+does the role the person was given. An account that was linked by hand stays as it was linked.
 
 Links are applied when a row is built rather than when a measurement is taken, so correcting one is
 retroactive across every window the plugin has ever collected. An account nobody has linked keeps a
